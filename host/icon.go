@@ -9,13 +9,20 @@ import (
 	"math"
 )
 
+// Brand colours, shared by the icon and the QR code.
+var (
+	brandBlue = color.RGBA{37, 99, 235, 255}
+	brandRed  = color.RGBA{220, 38, 38, 255}
+	white     = color.RGBA{255, 255, 255, 255}
+)
+
 // makeIcon draws the tray icon (an eye) and wraps the PNG in an .ico container.
 // watching=true paints it red so it is obvious someone is viewing the screen.
 func makeIcon(watching bool) []byte {
 	const n = 32
-	bg := color.RGBA{37, 99, 235, 255}
+	bg := brandBlue
 	if watching {
-		bg = color.RGBA{220, 38, 38, 255}
+		bg = brandRed
 	}
 	img := image.NewRGBA(image.Rect(0, 0, n, n))
 	for y := 0; y < n; y++ {
