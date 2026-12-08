@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="tl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>TanawPC Viewer</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f1115; --panel:#181b22; --line:#2a2f3a; --text:#e8eaf0; --muted:#9aa3b2; --accent:#3b82f6; --bad:#ef4444; --ok:#22c55e; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #login { max-width:380px; margin:0 auto; padding:48px 20px; }
+  h1 { font-size:24px; margin:0 0 4px; }
+  p.sub { color:var(--muted); margin:0 0 28px; }
+  label { display:block; font-size:14px; color:var(--muted); margin:16px 0 6px; }
+  input { width:100%; padding:12px 14px; font-size:18px; border-radius:10px; border:1px solid var(--line); background:var(--panel); color:var(--text); letter-spacing:.05em; }
+  input:focus { outline:2px solid var(--accent); border-color:transparent; }
+  .row { display:flex; align-items:center; gap:8px; margin-top:14px; color:var(--muted); font-size:14px; }
+  .row input { width:auto; }
+  button { font:inherit; border:0; border-radius:10px; padding:12px 16px; background:var(--accent); color:white; cursor:pointer; }
+  button.ghost { background:var(--panel); color:var(--text); border:1px solid var(--line); }
+  #go { width:100%; margin-top:24px; font-size:17px; }
+  #err { color:var(--bad); margin-top:14px; min-height:1.4em; }
+  #viewer { display:none; position:fixed; inset:0; flex-direction:column; }
+  #stage { position:relative; flex:1; overflow:auto; display:flex; align-items:center; justify-content:center; background:#000; touch-action:pan-x pan-y pinch-zoom; }
+  #screen { max-width:100%; max-height:100%; display:block; }
+  #stage.actual #screen { max-width:none; max-height:none; }
+  #cursor { position:absolute; width:12px; height:12px; margin:-6px 0 0 -6px; border-radius:50%; background:rgba(239,68,68,.85); border:2px solid white; pointer-events:none; display:none; }
+  #overlay { white-space:pre-line; position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:24px; color:var(--muted); pointer-events:none; }
+  #bar { display:flex; gap:8px; align-items:center; padding:8px; padding-bottom:max(8px, env(safe-area-inset-bottom)); background:var(--panel); border-top:1px solid var(--line); overflow-x:auto; }
+  #bar select, #bar button { padding:8px 10px; font-size:14px; border-radius:8px; }
+  #bar select { background:var(--bg); color:var(--text); border:1px solid var(--line); }
+  #stat { margin-left:auto; color:var(--muted); font-size:12px; white-space:nowrap; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--muted); margin-right:6px; }
+  .dot.on { background:var(--ok); } .dot.off { background:var(--bad); }
+</style>
+</head>
+<body>
+<div id="login">
+  <h1>TanawPC</h1>
+  <p class="sub">Tingnan ang screen ng PC mo, kahit saan ka.</p>
+  <label for="pcid">PC ID</label>
+  <input id="pcid" inputmode="numeric" autocomplete="off" placeholder="123 456 789">
+  <label for="pw">Password</label>
+  <input id="pw" type="password" autocomplete="current-password">
+  <div class="row"><input type="checkbox" id="remember" checked><label for="remember" style="margin:0">Tandaan sa phone na ito</label></div>
+  <button id="go">Kumonekta</button>
+  <div id="err" role="alert"></div>
+</div>
+
+<div id="viewer">
+  <div id="stage">
+    <img id="screen" alt="PC screen">
+    <div id="cursor"></div>
+    <div id="overlay">Kumokonekta…</div>
+  </div>
+  <div id="bar">
+    <button class="ghost" id="back" title="Disconnect">✕</button>
+    <select id="quality" aria-label="Quality">
+      <option value="low">Mababa (tipid data)</option>
+      <option value="mid" selected>Katamtaman</option>
+      <option value="high">Malinaw</option>
+    </select>
+    <select id="mon" aria-label="Monitor"></select>
+    <button class="ghost" id="snd" title="Tunog">🔊</button>
+    <button class="ghost" id="fit">Fit</button>
+    <button class="ghost" id="full">⛶</button>
+    <span id="stat"><span class="dot" id="dot"></span><span id="stattext">—</span></span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const QUALITY = {
+    low:  { w: 960,  q: 45, fps: 4,  ar: 16000, ach: 1 },
+    mid:  { w: 1280, q: 60, fps: 8,  ar: 24000, ach: 2 },
+    high: { w: 1920, q: 75, fps: 12, ar: 48000, ach: 2 },
+  };
+  let ws = null, pcId = "", pw = "", wantOpen = false, retry = 0, lastUrl = null;
+  let frames = 0, bytes = 0, lastStat = performance.now(), frameW = 0, frameH = 0;
+
+  const saved = JSON.parse(localStorage.getItem("tanaw") || "{}");
+  const hashId = (location.hash.match(/id=([0-9 ]+)/) || [])[1];
+  $("pcid").value = fmtId(hashId || saved.id || "");
+  if (saved.pw) $("pw").value = saved.pw;
+  if (saved.quality) $("quality").value = saved.quality;
+  let soundOn = saved.sound !== false;
+  $("snd").textContent = soundOn ? "🔊" : "🔇";
+
+  function fmtId(s) { return s.replace(/\D/g, "").slice(0, 9).replace(/(\d{3})(?=\d)/g, "$1 "); }
+  $("pcid").addEventListener("input", (e) => { e.target.value = fmtId(e.target.value); });
+
+  $("go").onclick = start;
+  $("pw").addEventListener("keydown", (e) => { if (e.key === "Enter") start(); });
+  $("back").onclick = stop;
+  $("quality").onchange = () => { sendSettings(); savePrefs(); };
+  $("mon").onchange = sendSettings;
+  $("snd").onclick = () => {
+    soundOn = !soundOn;
+    $("snd").textContent = soundOn ? "🔊" : "🔇";
+    if (soundOn) audioUnlock();
+    sendSettings(); savePrefs();
+  };
+  $("fit").onclick = () => { const a = $("stage").classList.toggle("actual"); $("fit").textContent = a ? "1:1" : "Fit"; placeCursor(); };
+  $("full").onclick = () => { document.fullscreenElement ? document.exitFullscreen() : $("viewer").requestFullscreen?.(); };
+
+  function savePrefs() {
+    const keep = $("remember").checked;
+    localStorage.setItem("tanaw", JSON.stringify({ id: pcId, pw: keep ? pw : "", quality: $("quality").value, sound: soundOn }));
+  }
+
+  function start() {
+    pcId = $("pcid").value.replace(/\D/g, "");
+    pw = $("pw").value;
+    $("err").textContent = "";
+    if (pcId.length !== 9) { $("err").textContent = "Ang PC ID ay 9 na numero."; return; }
+    if (!pw) { $("err").textContent = "Ilagay ang password."; return; }
+    savePrefs();
+    audioUnlock();
+    $("login").style.display = "none";
+    $("viewer").style.display = "flex";
+    wantOpen = true; retry = 0;
+    open();
+  }
+
+  function stop(msg) {
+    wantOpen = false;
+    clearTimeout(reconnectTimer);
+    if (ws) { try { ws.close(); } catch (_) {} ws = null; }
+    $("viewer").style.display = "none";
+    $("login").style.display = "block";
+    $("err").textContent = typeof msg === "string" ? msg : "";
+    $("screen").removeAttribute("src");
+  }
+
+  function overlay(text) { $("overlay").textContent = text || ""; $("overlay").style.display = text ? "flex" : "none"; }
+  function setDot(state) { $("dot").className = "dot " + (state || ""); }
+
+  let reconnectTimer = 0;
+  function open() {
+    clearTimeout(reconnectTimer);
+    if (ws && ws.readyState <= 1) return;
+    overlay("Kumokonekta sa relay…");
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const sock = ws = new WebSocket(`${proto}//${location.host}/ws/view/${pcId}`);
+    sock.binaryType = "arraybuffer";
+    sock.onmessage = onMessage;
+    sock.onclose = (e) => {
+      if (sock !== ws) return;
+      setDot("off");
+      if (e.code === 4001) return stop("Mali ang password.");
+      if (e.code === 4002) return stop("Masyadong maraming maling subok. Maghintay ng ilang minuto.");
+      if (!wantOpen) return;
+      const wait = Math.min(10000, 1000 * 2 ** retry++);
+      overlay(`Naputol ang koneksyon. Susubok ulit sa ${Math.round(wait / 1000)}s…`);
+      reconnectTimer = setTimeout(() => wantOpen && open(), wait);
+    };
+  }
+
+  function sendJ(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+
+  function sendSettings() {
+    const q = QUALITY[$("quality").value] || QUALITY.mid;
+    const mon = parseInt($("mon").value || "0", 10);
+    sendJ({ t: "set", w: q.w, q: q.q, fps: q.fps, mon, audio: soundOn, ar: q.ar, ach: q.ach });
+  }
+
+  function onMessage(ev) {
+    if (typeof ev.data !== "string") return onFrame(ev.data);
+    let m; try { m = JSON.parse(ev.data); } catch (_) { return; }
+    switch (m.t) {
+      case "hello":
+      case "status":
+        retry = 0;
+        if (m.host === "online") { overlay("Online ang PC. Sinusuri ang password…"); sendJ({ t: "auth", pw }); }
+        else { setDot("off"); overlay("Offline ang PC. Hihintayin itong mag-online…\n(Naka-on at naka-login ba ang PC?)"); }
+        break;
+      case "auth_ok": {
+        setDot("on");
+        overlay("Hinihintay ang unang larawan…");
+        const mons = (m.info && m.info.monitors) || 1;
+        const sel = $("mon"); const prev = sel.value;
+        sel.innerHTML = "";
+        for (let i = 0; i < mons; i++) sel.add(new Option(mons > 1 ? `Monitor ${i + 1}` : "Monitor", i));
+        sel.style.display = mons > 1 ? "" : "none";
+        if (prev && prev < mons) sel.value = prev;
+        document.title = `TanawPC · ${(m.info && m.info.name) || pcId}`;
+        sendSettings();
+        break;
+      }
+      case "auth_fail":
+        stop(m.reason === "locked" ? "Masyadong maraming maling subok. Maghintay ng ilang minuto." : "Mali ang password.");
+        break;
+      case "note":
+        overlay(m.msg);
+        break;
+    }
+  }
+
+  // Binary frame: [1][u16 w][u16 h][i16 cx][i16 cy] + JPEG
+  function onFrame(buf) {
+    const dv = new DataView(buf);
+    if (dv.getUint8(0) === 2) return onAudio(dv, buf);
+    if (dv.getUint8(0) !== 1) return;
+    frameW = dv.getUint16(1); frameH = dv.getUint16(3);
+    const cx = dv.getInt16(5), cy = dv.getInt16(7);
+    const url = URL.createObjectURL(new Blob([new Uint8Array(buf, 9)], { type: "image/jpeg" }));
+    const img = $("screen");
+    img.onload = () => {
+      if (lastUrl) URL.revokeObjectURL(lastUrl);
+      lastUrl = url;
+      overlay("");
+      cursor = { x: cx, y: cy };
+      placeCursor();
+      sendJ({ t: "ack" });
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); sendJ({ t: "ack" }); };
+    img.src = url;
+    frames++; bytes += buf.byteLength;
+    const now = performance.now();
+    if (now - lastStat > 1000) {
+      const s = (now - lastStat) / 1000;
+      $("stattext").textContent = `${(frames / s).toFixed(1)} fps · ${Math.round(bytes / s / 1024)} KB/s`;
+      frames = 0; bytes = 0; lastStat = now;
+    }
+  }
+
+  let cursor = { x: -1, y: -1 };
+  function placeCursor() {
+    const img = $("screen"), c = $("cursor");
+    if (cursor.x < 0 || cursor.y < 0 || !frameW) { c.style.display = "none"; return; }
+    const r = img.getBoundingClientRect(), sr = $("stage").getBoundingClientRect();
+    c.style.left = (r.left - sr.left + $("stage").scrollLeft + cursor.x * r.width / frameW) + "px";
+    c.style.top = (r.top - sr.top + $("stage").scrollTop + cursor.y * r.height / frameH) + "px";
+    c.style.display = "block";
+  }
+  addEventListener("resize", placeCursor);
+
+  // ---- Sound: [2][u8 channels][u32 rate][µ-law samples] ----
+  let actx = null, playAt = 0;
+  const MULAW = new Float32Array(256);
+  for (let i = 0; i < 256; i++) {
+    const u = ~i & 0xff, sign = u & 0x80, exp = (u >> 4) & 7, mant = u & 0x0f;
+    let v = ((mant << 3) + 0x84) << exp; v -= 0x84;
+    MULAW[i] = (sign ? -v : v) / 32768;
+  }
+  function audioUnlock() {
+    try {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      if (actx.state === "suspended") actx.resume();
+    } catch (_) {}
+  }
+  function onAudio(dv, buf) {
+    if (!soundOn || !actx) return;
+    const ch = dv.getUint8(1), rate = dv.getUint32(2);
+    const data = new Uint8Array(buf, 6);
+    const frames = Math.floor(data.length / ch);
+    if (!frames || !rate) return;
+    const ab = actx.createBuffer(ch, frames, rate);
+    for (let c = 0; c < ch; c++) {
+      const out = ab.getChannelData(c);
+      for (let f = 0; f < frames; f++) out[f] = MULAW[data[f * ch + c]];
+    }
+    const src = actx.createBufferSource();
+    src.buffer = ab; src.connect(actx.destination);
+    const now = actx.currentTime;
+    // Keep ~150 ms of buffer; if we fell behind or drifted too far ahead, resync.
+    if (playAt < now + 0.05 || playAt > now + 0.6) playAt = now + 0.15;
+    src.start(playAt);
+    playAt += ab.duration;
+  }
+  // If the phone suspended audio (screen off etc), a tap brings it back.
+  document.addEventListener("pointerdown", () => { if (soundOn) audioUnlock(); });
+
+  // Paired before? Connect right away, nothing to type.
+  if (saved.id && saved.pw && !location.hash.includes("logout")) {
+    setTimeout(start, 0);
+  }
+  // Coming back to the tab (phone unlocked): reconnect immediately if needed.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && wantOpen && (!ws || ws.readyState > 1)) { retry = 0; open(); }
+  });
+
+  setInterval(() => sendJ({ t: "ping" }), 25000);
+})();
+</script>
+</body>
+</html>
