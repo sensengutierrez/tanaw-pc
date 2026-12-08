@@ -25,8 +25,22 @@ jobs:
             echo "::warning::Secret CLOUDFLARE_API_TOKEN is not set; skipping deploy."
             exit 0
           fi
+          set -o pipefail
+          api() { curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4$1"; }
+          # Show (without secrets) why Cloudflare may refuse, as annotations on the run.
+          V=$(api /user/tokens/verify | jq -c '{success, status: .result.status, errors: [.errors[]?.message]}')
+          echo "::notice title=Token check::$V"
+          A=$(api "/accounts/$CLOUDFLARE_ACCOUNT_ID" | jq -c '{success, errors: [.errors[]?.message]}')
+          echo "::notice title=Account check::$A"
+          S=$(api "/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -c '{success, subdomain: .result.subdomain, errors: [.errors[]? | "\(.code) \(.message)"]}')
+          echo "::notice title=workers.dev subdomain::$S"
           npm ci
-          npx wrangler deploy 2>&1 | tee deploy.log
+          if ! npx wrangler deploy > deploy.log 2>&1; then
+            cat deploy.log
+            echo "::error title=wrangler deploy failed::$(grep -vE '^\s*$' deploy.log | tail -8 | tr '\n' ' ' | cut -c1-900)"
+            exit 1
+          fi
+          cat deploy.log
           URL=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' deploy.log | head -1)
           echo "::notice title=Relay URL::$URL"
           echo "### Relay URL: $URL" >> "$GITHUB_STEP_SUMMARY"
