@@ -34,6 +34,15 @@ jobs:
           echo "::notice title=Account check::$A"
           S=$(api "/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -c '{success, subdomain: .result.subdomain, errors: [.errors[]? | "\(.code) \(.message)"]}')
           echo "::notice title=workers.dev subdomain::$S"
+          if [ "$(echo "$S" | jq -r .subdomain)" = "null" ]; then
+            # New Cloudflare accounts have no workers.dev subdomain yet: register an anonymous one.
+            NEW="tanaw-$(printf '%s' "$CLOUDFLARE_ACCOUNT_ID" | sha256sum | cut -c1-8)"
+            R=$(curl -sS -X PUT -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" \
+              --data "{\"subdomain\":\"$NEW\"}" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
+              | jq -c '{success, subdomain: .result.subdomain, errors: [.errors[]? | "\(.code) \(.message)"]}')
+            echo "::notice title=Registered workers.dev subdomain::$R"
+            sleep 10
+          fi
           npm ci
           if ! npx wrangler deploy > deploy.log 2>&1; then
             cat deploy.log
