@@ -34,7 +34,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - uses: android-actions/setup-android@v3
 
       - name: Version
         id: ver
@@ -84,6 +83,15 @@ jobs:
             echo "::warning::APK signing secrets missing (SIGNING_KEYSTORE_B64, SIGNING_PASSWORD); skipping APK."
             echo "built=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
+          # Install the Android SDK inline (no third-party action).
+          export ANDROID_HOME="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -sSL -o "$RUNNER_TEMP/cmdtools.zip" https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q "$RUNNER_TEMP/cmdtools.zip" -d "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses >/dev/null 2>&1 || true
+          "$SDKM" "platform-tools" "platforms;android-35" "build-tools;35.0.0" >/dev/null
           echo "$SIGNING_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/tanaw.jks"
           export SIGNING_KEYSTORE="$RUNNER_TEMP/tanaw.jks"
           export SIGNING_ALIAS=$(keytool -list -keystore "$SIGNING_KEYSTORE" -storepass "$SIGNING_PASSWORD" 2>/dev/null \
