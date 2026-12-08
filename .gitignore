@@ -1,4 +1,17 @@
+# Go / host
+*.exe
+
+# Node / relay
 node_modules/
 .wrangler/
 dist/
-*.exe
+
+# Android
+.gradle/
+build/
+app/build/
+local.properties
+*.jks
+*.keystore
+captures/
+.cxx/

@@ -1,0 +1,198 @@
+package com.bench.tanaw.net
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.bench.tanaw.BuildConfig
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+enum class ConnState { Connecting, HostOffline, Authenticating, WrongPassword, Locked, Streaming, Error }
+
+/** Video quality presets, matching the web viewer. */
+enum class Quality(val label: String, val w: Int, val q: Int, val fps: Int, val ar: Int, val ach: Int) {
+    Low("Mababa (tipid data)", 960, 45, 4, 16000, 1),
+    Mid("Katamtaman", 1280, 60, 8, 24000, 2),
+    High("Malinaw", 1920, 75, 12, 48000, 2),
+}
+
+/**
+ * Viewer side of the TanawPC protocol over one relay WebSocket. Decodes JPEG
+ * frames and forwards audio packets to [audio]. Reconnects on its own until
+ * [close] is called or the password is rejected.
+ */
+class RelayClient(
+    private val pcId: String,
+    private val password: String,
+    private val audio: AudioPlayer,
+    private val onConnected: (name: String, monitors: Int, control: Boolean) -> Unit,
+) {
+    private val http = OkHttpClient.Builder()
+        .pingInterval(25, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .build()
+    private val main = Handler(Looper.getMainLooper())
+
+    var state by mutableStateOf(ConnState.Connecting)
+        private set
+    var frame by mutableStateOf<Bitmap?>(null)
+        private set
+    var frameW = 0; private set
+    var frameH = 0; private set
+    var cursorX = -1; private set
+    var cursorY = -1; private set
+    var note by mutableStateOf<String?>(null)
+        private set
+    var fps by mutableStateOf(0f)
+        private set
+    var kbps by mutableStateOf(0)
+        private set
+    var monitors by mutableStateOf(1)
+        private set
+    var controlSupported by mutableStateOf(false)
+        private set
+
+    private var quality = Quality.Mid
+    private var monitor = 0
+    private var ws: WebSocket? = null
+    @Volatile private var closed = false
+    @Volatile private var authed = false
+    private var retry = 0
+    private var frames = 0
+    private var bytes = 0L
+    private var statWindow = SystemClock.elapsedRealtime()
+
+    fun start() { connect() }
+
+    fun setQuality(q: Quality) { quality = q; sendSettings() }
+    fun setMonitor(m: Int) { monitor = m; sendSettings() }
+    fun setMuted(m: Boolean) { audio.muted = m; sendSettings() }
+
+    private fun connect() {
+        if (closed) return
+        state = ConnState.Connecting
+        val base = BuildConfig.RELAY_URL.replace("https://", "wss://").replace("http://", "ws://").trimEnd('/')
+        val req = Request.Builder().url("$base/ws/view/$pcId").build()
+        ws = http.newWebSocket(req, Listener())
+    }
+
+    private fun send(obj: JSONObject) {
+        ws?.send(obj.toString())
+    }
+
+    private fun sendSettings() {
+        if (!authed) return
+        send(
+            JSONObject()
+                .put("t", "set").put("w", quality.w).put("q", quality.q).put("fps", quality.fps)
+                .put("mon", monitor).put("audio", !audio.muted).put("ar", quality.ar).put("ach", quality.ach)
+        )
+    }
+
+    private inner class Listener : WebSocketListener() {
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            val m = runCatching { JSONObject(text) }.getOrNull() ?: return
+            when (m.optString("t")) {
+                "hello", "status" -> {
+                    retry = 0
+                    if (m.optString("host") == "online") {
+                        main.post { state = ConnState.Authenticating; note = null }
+                        send(JSONObject().put("t", "auth").put("pw", password))
+                    } else {
+                        authed = false
+                        main.post { state = ConnState.HostOffline }
+                    }
+                }
+                "auth_ok" -> {
+                    authed = true
+                    val info = m.optJSONObject("info")
+                    val name = info?.optString("name") ?: pcId
+                    val mons = info?.optInt("monitors", 1) ?: 1
+                    val control = info?.optBoolean("control", false) ?: false
+                    main.post {
+                        monitors = mons; controlSupported = control
+                        state = ConnState.Streaming; note = null
+                        onConnected(name, mons, control)
+                    }
+                    sendSettings()
+                }
+                "auth_fail" -> {
+                    authed = false
+                    val locked = m.optString("reason") == "locked"
+                    main.post { state = if (locked) ConnState.Locked else ConnState.WrongPassword }
+                }
+                "note" -> main.post { note = m.optString("msg") }
+            }
+        }
+
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            val buf = bytes.toByteArray()
+            if (buf.isEmpty()) return
+            when (buf[0].toInt()) {
+                1 -> onVideo(buf)
+                2 -> audio.play(buf)
+            }
+        }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = handleDown(code)
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = handleDown(-1)
+    }
+
+    private fun onVideo(buf: ByteArray) {
+        fun u16(i: Int) = ((buf[i].toInt() and 0xff) shl 8) or (buf[i + 1].toInt() and 0xff)
+        val w = u16(1); val h = u16(3)
+        val cx = u16(5).toShort().toInt(); val cy = u16(7).toShort().toInt()
+        val bmp = runCatching { BitmapFactory.decodeByteArray(buf, 9, buf.size - 9) }.getOrNull() ?: run {
+            send(JSONObject().put("t", "ack")); return
+        }
+        frames++; bytes += buf.size
+        val now = SystemClock.elapsedRealtime()
+        val dt = now - statWindow
+        val f = if (dt > 1000) (frames * 1000f / dt) else fps
+        val kb = if (dt > 1000) (bytes * 1000 / dt / 1024).toInt() else kbps
+        if (dt > 1000) { frames = 0; bytes = 0; statWindow = now }
+        main.post {
+            frameW = w; frameH = h; cursorX = cx; cursorY = cy
+            frame = bmp; fps = f; kbps = kb
+        }
+        // Flow control: tell the host we are ready for the next frame.
+        send(JSONObject().put("t", "ack"))
+    }
+
+    private fun handleDown(code: Int) {
+        authed = false
+        if (closed) return
+        if (code == 4001) { main.post { state = ConnState.WrongPassword }; return }
+        if (code == 4002) { main.post { state = ConnState.Locked }; return }
+        val wait = minOf(10000L, 1000L shl minOf(retry++, 4))
+        main.post { if (state == ConnState.Streaming) state = ConnState.Connecting }
+        main.postDelayed({ if (!closed) connect() }, wait)
+    }
+
+    /** Called when the app returns to the foreground: reconnect fast if needed. */
+    fun resume() {
+        if (closed || authed) return
+        retry = 0
+        main.removeCallbacksAndMessages(null)
+        connect()
+    }
+
+    fun close() {
+        closed = true
+        main.removeCallbacksAndMessages(null)
+        runCatching { ws?.close(1000, "bye") }
+        ws = null
+        audio.release()
+    }
+}

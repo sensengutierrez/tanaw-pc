@@ -1,0 +1,108 @@
+package com.bench.tanaw
+
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
+import com.bench.tanaw.data.Device
+import com.bench.tanaw.data.DeviceStore
+import com.bench.tanaw.data.parseConnect
+import com.bench.tanaw.ui.DeviceListScreen
+import com.bench.tanaw.ui.TanawTheme
+import com.bench.tanaw.ui.ViewerScreen
+import com.bench.tanaw.update.Updater
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var store: DeviceStore
+    private var onResumeHook: (() -> Unit)? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        store = DeviceStore(this)
+
+        setContent {
+            TanawTheme {
+                var devices by remember { mutableStateOf(store.all()) }
+                var active by remember { mutableStateOf<Device?>(null) }
+                var update by remember { mutableStateOf<Updater.Release?>(null) }
+
+                // A connect link from an intent (shared QR / tanaw:// link).
+                remember {
+                    intentConnect()?.let { (id, pw) ->
+                        devices = store.upsert(Device(id, pw, "PC $id"))
+                    }
+                    checkUpdate { update = it }
+                    true
+                }
+
+                val current = active
+                if (current == null) {
+                    DeviceListScreen(
+                        devices = devices,
+                        update = update,
+                        onConnect = { active = it },
+                        onAdd = { devices = store.upsert(it) },
+                        onRename = { id, name -> devices = store.rename(id, name) },
+                        onRemove = { devices = store.remove(it) },
+                        onUpdate = { rel -> runUpdate(rel) },
+                    )
+                } else {
+                    // Keep the screen awake and on while viewing.
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    ViewerScreen(
+                        device = current,
+                        registerResume = { hook -> onResumeHook = hook },
+                        onExit = {
+                            onResumeHook = null
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            // refresh name if the host reported one
+                            devices = store.all()
+                            active = null
+                        },
+                        onLearnName = { name -> if (name.isNotBlank()) store.rename(current.id, name) },
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        onResumeHook?.invoke()
+    }
+
+    private fun intentConnect(): Pair<String, String>? {
+        val data = intent?.dataString
+        val text = intent?.getStringExtra(android.content.Intent.EXTRA_TEXT)
+        return (data ?: text)?.let { parseConnect(it) }
+    }
+
+    private fun checkUpdate(onFound: (Updater.Release) -> Unit) {
+        lifecycleScope.launch {
+            val rel = withContext(Dispatchers.IO) { runCatching { Updater(this@MainActivity).check() }.getOrNull() }
+            if (rel != null) onFound(rel)
+        }
+    }
+
+    private fun runUpdate(rel: Updater.Release) {
+        val updater = Updater(this)
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                updater.download(rel) { file ->
+                    runOnUiThread { updater.install(file) }
+                }
+            }
+        }
+    }
+}

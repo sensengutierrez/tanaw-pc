@@ -1,0 +1,160 @@
+name: Release (Windows app + Android APK)
+
+# One release per version holds TanawPC.exe and TanawPC.apk, so both auto-updaters
+# (which read releases/latest) always find their asset. Version = host/VERSION.
+on:
+  push:
+    branches: [main]
+    paths: ["host/**", "app/**", ".github/workflows/release.yml"]
+  pull_request:
+    paths: ["host/**", "app/**"]
+  workflow_run:
+    workflows: ["Relay deploy (Cloudflare)"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: host/go.mod
+          cache-dependency-path: host/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Version
+        id: ver
+        shell: bash
+        run: |
+          V=$(tr -d ' \r\n' < host/VERSION)
+          echo "name=$V" >> "$GITHUB_OUTPUT"
+          IFS=. read -r MA MI PA <<< "$V"
+          echo "code=$(( MA*10000 + MI*100 + PA ))" >> "$GITHUB_OUTPUT"
+
+      - name: Find relay URL
+        id: relay
+        shell: bash
+        env:
+          RELAY_URL: ${{ vars.RELAY_URL }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$RELAY_URL" ] && [ -n "$CLOUDFLARE_API_TOKEN" ]; then
+            SUB=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty')
+            [ -n "$SUB" ] && RELAY_URL="https://tanaw-relay.$SUB.workers.dev"
+          fi
+          echo "::notice title=Relay URL::${RELAY_URL:-not set}"
+          echo "url=$RELAY_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Build and test Windows host
+        working-directory: host
+        run: |
+          go vet ./...
+          GOOS=windows go vet ./...
+          go test ./...
+          mkdir -p ../dist
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
+            -ldflags "-s -w -H windowsgui -X main.version=${{ steps.ver.outputs.name }} -X main.defaultRelay=${{ steps.relay.outputs.url }} -X main.updateRepo=${{ github.repository }}" \
+            -o ../dist/TanawPC.exe .
+
+      - name: Build Android APK
+        id: apk
+        shell: bash
+        env:
+          SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+          RELAY_URL: ${{ steps.relay.outputs.url }}
+        run: |
+          if [ -z "$SIGNING_KEYSTORE_B64" ] || [ -z "$SIGNING_PASSWORD" ]; then
+            echo "::warning::APK signing secrets missing (SIGNING_KEYSTORE_B64, SIGNING_PASSWORD); skipping APK."
+            echo "built=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # Install the Android SDK inline (no third-party action).
+          export ANDROID_HOME="$RUNNER_TEMP/android-sdk"
+          # The runner image pre-sets ANDROID_SDK_ROOT to a different SDK; AGP
+          # refuses when the two disagree. Point both at the SDK we install.
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -sSL -o "$RUNNER_TEMP/cmdtools.zip" https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q "$RUNNER_TEMP/cmdtools.zip" -d "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses >/dev/null 2>&1 || true
+          "$SDKM" "platform-tools" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          # Decode and validate the signing keystore, surfacing the real reason as
+          # an annotation (Actions logs can be hard to reach; annotations aren't).
+          if ! echo "$SIGNING_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/tanaw.jks" 2>/dev/null; then
+            echo "::error::SIGNING_KEYSTORE_B64 is not valid base64; re-export the keystore."
+            exit 1
+          fi
+          export SIGNING_KEYSTORE="$RUNNER_TEMP/tanaw.jks"
+          if ! keytool -list -keystore "$SIGNING_KEYSTORE" -storepass "$SIGNING_PASSWORD" > "$RUNNER_TEMP/kt.txt" 2> "$RUNNER_TEMP/kterr.txt"; then
+            echo "::error::Cannot open keystore (wrong SIGNING_PASSWORD, or SIGNING_KEYSTORE_B64 is not a keystore): $(tr '\n' ' ' < "$RUNNER_TEMP/kterr.txt" | head -c 200)"
+            exit 1
+          fi
+          export SIGNING_ALIAS=$(awk -F, '/PrivateKeyEntry/{gsub(/^ +| +$/,"",$1); print $1; exit}' "$RUNNER_TEMP/kt.txt")
+          if [ -z "$SIGNING_ALIAS" ]; then
+            echo "::error::Keystore opened but has no PrivateKeyEntry (no signing key inside it)."
+            exit 1
+          fi
+          echo "::notice title=APK signing::Keystore opened OK; using a PrivateKeyEntry alias."
+          chmod +x gradlew
+          # Maven Central occasionally returns 429; gradle caches what it fetched
+          # between attempts, so each retry makes progress. Retry generously.
+          OK=""
+          for i in $(seq 1 8); do
+            if ./gradlew :app:assembleRelease --no-daemon \
+                 -PVERSION_NAME=${{ steps.ver.outputs.name }} -PVERSION_CODE=${{ steps.ver.outputs.code }} \
+                 -PRELAY_URL="$RELAY_URL" > "$RUNNER_TEMP/gradle.log" 2>&1; then OK=1; break; fi
+            N429=$(grep -c 'status code 429' "$RUNNER_TEMP/gradle.log" || true)
+            echo "gradle attempt $i failed (429 hits: $N429); retrying after backoff"
+            sleep $(( i * 20 ))
+          done
+          if [ -z "$OK" ]; then
+            echo "::error::APK gradle build failed after retries. Non-429 errors below:"
+            grep -iE 'FAILED|error:|e: |Could not resolve|Execution failed|Caused by' "$RUNNER_TEMP/gradle.log" \
+              | grep -v 'status code 429' | sort -u | head -20 | sed 's/^/::error::/' || true
+            echo "::error::(429 download throttling hits in last attempt: $(grep -c 'status code 429' "$RUNNER_TEMP/gradle.log" || echo 0))"
+            tail -n 40 "$RUNNER_TEMP/gradle.log"
+            exit 1
+          fi
+          cp app/build/outputs/apk/release/app-release.apk dist/TanawPC.apk
+          echo "built=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum TanawPC.exe $( [ -f TanawPC.apk ] && echo TanawPC.apk ) > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: TanawPC
+          path: dist/
+
+      - name: Publish release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${{ steps.ver.outputs.name }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; bump host/VERSION to publish a new one."
+            exit 0
+          fi
+          FILES="dist/TanawPC.exe dist/SHA256SUMS.txt"
+          [ -f dist/TanawPC.apk ] && FILES="$FILES dist/TanawPC.apk"
+          gh release create "$TAG" $FILES --title "TanawPC $TAG" \
+            --notes "PC: i-download at i-double-click ang TanawPC.exe. Phone: i-install ang TanawPC.apk. Kusang mag-a-update ang mga naka-install na."
