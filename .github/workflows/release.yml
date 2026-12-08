@@ -92,20 +92,43 @@ jobs:
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKM" --licenses >/dev/null 2>&1 || true
           "$SDKM" "platform-tools" "platforms;android-35" "build-tools;35.0.0" >/dev/null
-          echo "$SIGNING_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/tanaw.jks"
+          # Decode and validate the signing keystore, surfacing the real reason as
+          # an annotation (Actions logs can be hard to reach; annotations aren't).
+          if ! echo "$SIGNING_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/tanaw.jks" 2>/dev/null; then
+            echo "::error::SIGNING_KEYSTORE_B64 is not valid base64; re-export the keystore."
+            exit 1
+          fi
           export SIGNING_KEYSTORE="$RUNNER_TEMP/tanaw.jks"
-          export SIGNING_ALIAS=$(keytool -list -keystore "$SIGNING_KEYSTORE" -storepass "$SIGNING_PASSWORD" 2>/dev/null \
-            | awk -F, '/PrivateKeyEntry/{print $1; exit}')
-          echo "Using key alias: $SIGNING_ALIAS"
+          if ! keytool -list -keystore "$SIGNING_KEYSTORE" -storepass "$SIGNING_PASSWORD" > "$RUNNER_TEMP/kt.txt" 2> "$RUNNER_TEMP/kterr.txt"; then
+            echo "::error::Cannot open keystore (wrong SIGNING_PASSWORD, or SIGNING_KEYSTORE_B64 is not a keystore): $(tr '\n' ' ' < "$RUNNER_TEMP/kterr.txt" | head -c 200)"
+            exit 1
+          fi
+          export SIGNING_ALIAS=$(awk -F, '/PrivateKeyEntry/{gsub(/^ +| +$/,"",$1); print $1; exit}' "$RUNNER_TEMP/kt.txt")
+          if [ -z "$SIGNING_ALIAS" ]; then
+            echo "::error::Keystore opened but has no PrivateKeyEntry (no signing key inside it)."
+            exit 1
+          fi
+          echo "::notice title=APK signing::Keystore opened OK; using a PrivateKeyEntry alias."
           chmod +x gradlew
-          # Maven Central occasionally returns 429; retry a few times.
-          for i in 1 2 3 4 5; do
+          # Maven Central occasionally returns 429; gradle caches what it fetched
+          # between attempts, so each retry makes progress. Retry generously.
+          OK=""
+          for i in $(seq 1 8); do
             if ./gradlew :app:assembleRelease --no-daemon \
                  -PVERSION_NAME=${{ steps.ver.outputs.name }} -PVERSION_CODE=${{ steps.ver.outputs.code }} \
-                 -PRELAY_URL="$RELAY_URL"; then OK=1; break; fi
-            echo "gradle attempt $i failed; retrying"; sleep 30
+                 -PRELAY_URL="$RELAY_URL" > "$RUNNER_TEMP/gradle.log" 2>&1; then OK=1; break; fi
+            N429=$(grep -c 'status code 429' "$RUNNER_TEMP/gradle.log" || true)
+            echo "gradle attempt $i failed (429 hits: $N429); retrying after backoff"
+            sleep $(( i * 20 ))
           done
-          [ -n "$OK" ] || { echo "::error::APK build failed"; exit 1; }
+          if [ -z "$OK" ]; then
+            echo "::error::APK gradle build failed after retries. Non-429 errors below:"
+            grep -iE 'FAILED|error:|e: |Could not resolve|Execution failed|Caused by' "$RUNNER_TEMP/gradle.log" \
+              | grep -v 'status code 429' | sort -u | head -20 | sed 's/^/::error::/' || true
+            echo "::error::(429 download throttling hits in last attempt: $(grep -c 'status code 429' "$RUNNER_TEMP/gradle.log" || echo 0))"
+            tail -n 40 "$RUNNER_TEMP/gradle.log"
+            exit 1
+          fi
           cp app/build/outputs/apk/release/app-release.apk dist/TanawPC.apk
           echo "built=true" >> "$GITHUB_OUTPUT"
 
