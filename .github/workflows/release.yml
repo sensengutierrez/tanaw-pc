@@ -85,6 +85,9 @@ jobs:
           fi
           # Install the Android SDK inline (no third-party action).
           export ANDROID_HOME="$RUNNER_TEMP/android-sdk"
+          # The runner image pre-sets ANDROID_SDK_ROOT to a different SDK; AGP
+          # refuses when the two disagree. Point both at the SDK we install.
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
           mkdir -p "$ANDROID_HOME/cmdline-tools"
           curl -sSL -o "$RUNNER_TEMP/cmdtools.zip" https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
           unzip -q "$RUNNER_TEMP/cmdtools.zip" -d "$ANDROID_HOME/cmdline-tools"

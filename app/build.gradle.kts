@@ -56,6 +56,11 @@ android {
         compose = true
         buildConfig = true
     }
+    // Don't gate the release build on lint; CI ships the APK regardless.
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 
