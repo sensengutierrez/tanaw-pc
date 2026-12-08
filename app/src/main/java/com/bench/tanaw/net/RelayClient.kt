@@ -63,6 +63,23 @@ class RelayClient(
     var controlSupported by mutableStateOf(false)
         private set
 
+    // Webcam + PC microphone: the PC reports whether each exists, and the user
+    // turns them on explicitly. The PC shows a persistent indicator while on.
+    var camAvailable by mutableStateOf(false)
+        private set
+    var micAvailable by mutableStateOf(false)
+        private set
+    var camOn by mutableStateOf(false)
+        private set
+    var micOn by mutableStateOf(false)
+        private set
+    var camFrame by mutableStateOf<Bitmap?>(null)
+        private set
+    var camW = 0; private set
+    var camH = 0; private set
+
+    private val micAudio = AudioPlayer()
+
     private var quality = Quality.Mid
     private var monitor = 0
     private var ws: WebSocket? = null
@@ -78,6 +95,18 @@ class RelayClient(
     fun setQuality(q: Quality) { quality = q; sendSettings() }
     fun setMonitor(m: Int) { monitor = m; sendSettings() }
     fun setMuted(m: Boolean) { audio.muted = m; sendSettings() }
+
+    fun enableCam(on: Boolean) {
+        camOn = on
+        if (!on) camFrame = null
+        sendSettings()
+    }
+
+    fun enableMic(on: Boolean) {
+        micOn = on
+        if (!on) micAudio.release()
+        sendSettings()
+    }
 
     private fun connect() {
         if (closed) return
@@ -97,6 +126,8 @@ class RelayClient(
             JSONObject()
                 .put("t", "set").put("w", quality.w).put("q", quality.q).put("fps", quality.fps)
                 .put("mon", monitor).put("audio", !audio.muted).put("ar", quality.ar).put("ach", quality.ach)
+                .put("cam", camOn).put("mic", micOn)
+                .put("camw", 640).put("camq", 50).put("camfps", 10)
         )
     }
 
@@ -120,8 +151,11 @@ class RelayClient(
                     val name = info?.optString("name") ?: pcId
                     val mons = info?.optInt("monitors", 1) ?: 1
                     val control = info?.optBoolean("control", false) ?: false
+                    val hasCam = info?.optBoolean("cam", false) ?: false
+                    val hasMic = info?.optBoolean("mic", false) ?: false
                     main.post {
                         monitors = mons; controlSupported = control
+                        camAvailable = hasCam; micAvailable = hasMic
                         state = ConnState.Streaming; note = null
                         onConnected(name, mons, control)
                     }
@@ -142,6 +176,8 @@ class RelayClient(
             when (buf[0].toInt()) {
                 1 -> onVideo(buf)
                 2 -> audio.play(buf)
+                3 -> onCamera(buf)
+                4 -> micAudio.play(buf)
             }
         }
 
@@ -170,6 +206,16 @@ class RelayClient(
         send(JSONObject().put("t", "ack"))
     }
 
+    // Webcam frame: [3][u16 w][u16 h] + JPEG. No flow-control ack (it is a light,
+    // secondary stream alongside the screen).
+    private fun onCamera(buf: ByteArray) {
+        if (buf.size <= 5) return
+        fun u16(i: Int) = ((buf[i].toInt() and 0xff) shl 8) or (buf[i + 1].toInt() and 0xff)
+        val w = u16(1); val h = u16(3)
+        val bmp = runCatching { BitmapFactory.decodeByteArray(buf, 5, buf.size - 5) }.getOrNull() ?: return
+        main.post { camW = w; camH = h; camFrame = bmp }
+    }
+
     private fun handleDown(code: Int) {
         authed = false
         if (closed) return
@@ -194,5 +240,6 @@ class RelayClient(
         runCatching { ws?.close(1000, "bye") }
         ws = null
         audio.release()
+        micAudio.release()
     }
 }

@@ -23,6 +23,9 @@ func (a *App) setStatus(s Status) {
 	a.st = s
 	l := a.listener
 	a.mu.Unlock()
+	// Drive the persistent on-screen badge: it is visible the whole time the
+	// webcam or microphone is streaming (no hidden capture mode).
+	setCaptureIndicator(s.CamOn, s.MicOn)
 	if l != nil {
 		l(s)
 	}

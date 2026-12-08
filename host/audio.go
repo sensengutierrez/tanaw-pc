@@ -22,11 +22,15 @@ type AudioSettings struct {
 
 func defaultAudio() AudioSettings { return AudioSettings{On: true, Rate: 24000, Channels: 2} }
 
+// The PC microphone is off until the viewer turns it on, and is mono to keep it light.
+func defaultMic() AudioSettings { return AudioSettings{On: false, Rate: 24000, Channels: 1} }
+
 // audioSource delivers interleaved float32 samples in [-1,1] at the device rate.
 type audioSource func(ctx context.Context, deliver func(samples []float32, rate, channels int)) error
 
 // runAudio captures until ctx is done, sending packets of about 60 ms.
-func runAudio(ctx context.Context, src audioSource, want AudioSettings, send func([]byte) error) error {
+// typ is the binary packet type: 2 for system sound, 4 for the PC microphone.
+func runAudio(ctx context.Context, src audioSource, want AudioSettings, typ byte, send func([]byte) error) error {
 	var out []byte
 	var acc [2]float32
 	accN := 0
@@ -73,7 +77,7 @@ func runAudio(ctx context.Context, src audioSource, want AudioSettings, send fun
 			}
 			if out == nil {
 				out = make([]byte, 6, 6+outRate*outCh/10)
-				out[0] = 2
+				out[0] = typ
 			}
 			for c := 0; c < outCh; c++ {
 				out = append(out, linearToMulaw(acc[c]/float32(accN)))

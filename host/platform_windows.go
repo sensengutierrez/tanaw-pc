@@ -198,6 +198,9 @@ func runTray(ctx context.Context, app *App) {
 		title.Disable()
 		status := systray.AddMenuItem("Kumokonekta…", "")
 		status.Disable()
+		recState := systray.AddMenuItem("", "")
+		recState.Disable()
+		recState.Hide()
 		systray.AddSeparator()
 		idItem := systray.AddMenuItem("PC ID: "+app.cfg.PrettyID()+"   (i-click para kopyahin)", "")
 		pwItem := systray.AddMenuItem("Password: "+app.cfg.Password+"   (i-click para kopyahin)", "")
@@ -212,11 +215,31 @@ func runTray(ctx context.Context, app *App) {
 		quit := systray.AddMenuItem("Isara ang TanawPC", "")
 
 		app.onStatus(func(s Status) {
+			// Persistent, visible "camera/mic on" state in the tray, alongside the
+			// on-screen badge, whenever the webcam or microphone is streaming.
+			switch {
+			case s.CamOn && s.MicOn:
+				recState.SetTitle("🔴 Nakikita ang CAMERA at naririnig ang MIC")
+				recState.Show()
+			case s.CamOn:
+				recState.SetTitle("🔴 Nakikita ang CAMERA mo ngayon")
+				recState.Show()
+			case s.MicOn:
+				recState.SetTitle("🔴 Naririnig ang MIC mo ngayon")
+				recState.Show()
+			default:
+				recState.Hide()
+			}
 			switch {
 			case s.Connected && s.Viewers > 0:
-				status.SetTitle(fmt.Sprintf("● May nanonood ngayon (%d)", s.Viewers))
+				msg := fmt.Sprintf("● May nanonood ngayon (%d)", s.Viewers)
+				status.SetTitle(msg)
 				systray.SetIcon(iconWatch)
-				systray.SetTooltip("TanawPC: may nanonood ng screen")
+				if s.CamOn || s.MicOn {
+					systray.SetTooltip("TanawPC: may nanonood — camera/mic ON")
+				} else {
+					systray.SetTooltip("TanawPC: may nanonood ng screen")
+				}
 			case s.Connected:
 				status.SetTitle("● Online, walang nanonood")
 				systray.SetIcon(iconIdle)

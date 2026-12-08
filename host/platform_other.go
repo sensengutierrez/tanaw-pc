@@ -27,3 +27,9 @@ func runTray(ctx context.Context, app *App) {
 func systemAudio(ctx context.Context, deliver func([]float32, int, int)) error {
 	return errors.New("system audio capture is Windows-only")
 }
+
+func micAudio(ctx context.Context, deliver func([]float32, int, int)) error {
+	return errors.New("microphone capture is Windows-only")
+}
+
+func micAvailable() bool { return false }
