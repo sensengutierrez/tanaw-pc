@@ -12,6 +12,7 @@ Tingnan (at pakinggan) ang screen ng Windows PC mo mula sa phone, kahit nasa iba
   - Nagse-stream lang ng screen at tunog **habang may nanonood** (nagiging pula ang icon), kaya tipid sa data at CPU.
   - Kusang nag-a-update mula sa GitHub Releases (sinusuri ang SHA-256 bago palitan).
 - **relay/**: Cloudflare Worker + Durable Object na nagpapasa ng data sa pagitan ng PC at phone. Ito rin ang nagse-serve ng web viewer.
+- **app/**: ang Android app (Kotlin + Jetpack Compose). List ng mga PC, scan-to-connect via QR, auto-rotate/landscape, screenshot (naka-save sa Pictures/TanawPC), at auto-update mula GitHub Releases.
 - **PROTOCOL.md**: listahan ng mga mensahe (para sa APK at sa remote control mamaya).
 
 ## Paano gamitin
@@ -38,8 +39,14 @@ Mga limitasyon ngayon: tinitingnan lang (walang mouse/keyboard control pa), at g
 
 ## Paglabas ng bagong bersyon
 
-Palitan ang numero sa `host/VERSION` (hal. `0.1.0` → `0.1.1`) at i-push sa `main`. Gagawa ang CI ng GitHub Release, at
-kusang mag-a-update ang mga PC sa loob ng mga 6 na oras (o agad, gamit ang "Mag-check ng update" sa tray).
+Palitan ang numero sa `host/VERSION` (hal. `0.1.0` → `0.1.1`) at i-push sa `main`. Gagawa ang CI ng GitHub Release na may EXE at APK, at
+kusang mag-a-update ang mga PC (at phone) sa loob ng mga 6 na oras (o agad, gamit ang "Mag-check ng update" sa tray).
+
+## Android app
+
+I-download ang `TanawPC.apk` sa [Releases](../../releases/latest) at i-install (kailangan payagan ang "Install unknown apps" para sa browser/files app). Sa app: i-scan ang QR sa tray ng PC, o idagdag ang ID + password nang manu-mano. Auto-update ito gaya ng EXE.
+
+Signing (para sa CI): idagdag sa repo secrets ang `SIGNING_KEYSTORE_B64` (base64 ng keystore) at `SIGNING_PASSWORD`. Kung wala, lalaktawan ang APK pero gagawin pa rin ang EXE release.
 
 ## Development
 
@@ -50,4 +57,6 @@ cd relay && npm ci && npx wrangler dev
 cd host && TANAW_FAKE_SCREEN=1 go run . --headless --relay http://127.0.0.1:8787
 # Windows build
 cd host && GOOS=windows go build -ldflags "-H windowsgui" -o TanawPC.exe .
+# Android (needs Android SDK + JDK 17+)
+./gradlew :app:assembleDebug
 ```
