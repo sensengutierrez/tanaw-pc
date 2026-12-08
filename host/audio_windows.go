@@ -15,6 +15,42 @@ import (
 
 // systemAudio captures what the default speakers are playing (WASAPI loopback).
 func systemAudio(ctx context.Context, deliver func([]float32, int, int)) error {
+	return wasapiCapture(ctx, wca.ERender, true, deliver)
+}
+
+// micAudio captures the PC's default microphone (WASAPI capture endpoint).
+func micAudio(ctx context.Context, deliver func([]float32, int, int)) error {
+	return wasapiCapture(ctx, wca.ECapture, false, deliver)
+}
+
+// micAvailable reports whether the PC has a default recording device, so the
+// viewer only sees a working microphone toggle.
+func micAvailable() bool {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := ole.CoInitializeEx(0, ole.COINIT_APARTMENTTHREADED); err != nil {
+		var oe *ole.OleError
+		if !errors.As(err, &oe) || oe.Code() != 1 {
+			return false
+		}
+	}
+	defer ole.CoUninitialize()
+	var mmde *wca.IMMDeviceEnumerator
+	if err := wca.CoCreateInstance(wca.CLSID_MMDeviceEnumerator, 0, wca.CLSCTX_ALL, wca.IID_IMMDeviceEnumerator, &mmde); err != nil {
+		return false
+	}
+	defer mmde.Release()
+	var dev *wca.IMMDevice
+	if err := mmde.GetDefaultAudioEndpoint(wca.ECapture, wca.EConsole, &dev); err != nil {
+		return false
+	}
+	dev.Release()
+	return true
+}
+
+// wasapiCapture is shared by the speaker-loopback and microphone paths. dataFlow
+// picks the endpoint (ERender+loopback = system sound, ECapture = microphone).
+func wasapiCapture(ctx context.Context, dataFlow uint32, loopback bool, deliver func([]float32, int, int)) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if err := ole.CoInitializeEx(0, ole.COINIT_APARTMENTTHREADED); err != nil {
@@ -32,7 +68,7 @@ func systemAudio(ctx context.Context, deliver func([]float32, int, int)) error {
 	}
 	defer mmde.Release()
 	var dev *wca.IMMDevice
-	if err := mmde.GetDefaultAudioEndpoint(wca.ERender, wca.EConsole, &dev); err != nil {
+	if err := mmde.GetDefaultAudioEndpoint(dataFlow, wca.EConsole, &dev); err != nil {
 		return err
 	}
 	defer dev.Release()
@@ -54,7 +90,11 @@ func systemAudio(ctx context.Context, deliver func([]float32, int, int)) error {
 	}
 
 	const bufDur = 2_000_000 // 200 ms in 100-ns units
-	if err := ac.Initialize(wca.AUDCLNT_SHAREMODE_SHARED, wca.AUDCLNT_STREAMFLAGS_LOOPBACK, bufDur, 0, wfx, nil); err != nil {
+	var streamFlags uint32
+	if loopback {
+		streamFlags = wca.AUDCLNT_STREAMFLAGS_LOOPBACK
+	}
+	if err := ac.Initialize(wca.AUDCLNT_SHAREMODE_SHARED, streamFlags, bufDur, 0, wfx, nil); err != nil {
 		return err
 	}
 	var cc *wca.IAudioCaptureClient

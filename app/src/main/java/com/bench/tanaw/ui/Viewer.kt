@@ -99,6 +99,33 @@ fun ViewerScreen(
                     }
                 }
             }
+            // Floating webcam view from the PC, shown while the camera is on.
+            val cam = client.camFrame
+            if (client.camOn && cam != null) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .fillMaxWidth(0.34f)
+                        .background(Color(0xCC000000), shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                        .padding(3.dp),
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Image(
+                            bitmap = cam.asImageBitmap(),
+                            contentDescription = "Camera ng ${device.name}",
+                            modifier = Modifier.fillMaxWidth(),
+                            contentScale = ContentScale.FillWidth,
+                        )
+                        Text(
+                            "📷 Camera ng PC",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
+            }
             StatusOverlay(client.state, client.note, device)
         }
     }
@@ -141,6 +168,24 @@ private fun ControlBar(
             if (client.monitors > 1) MonitorMenu(client.monitors, monitor, onMonitor)
             IconButton(onClick = onMute) {
                 Icon(if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp, "Tunog")
+            }
+            if (client.camAvailable) {
+                IconButton(onClick = { client.enableCam(!client.camOn) }) {
+                    Icon(
+                        if (client.camOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                        "Camera ng PC",
+                        tint = if (client.camOn) Color(0xFFEF4444) else LocalContentColor.current,
+                    )
+                }
+            }
+            if (client.micAvailable) {
+                IconButton(onClick = { client.enableMic(!client.micOn) }) {
+                    Icon(
+                        if (client.micOn) Icons.Default.Mic else Icons.Default.MicOff,
+                        "Mic ng PC",
+                        tint = if (client.micOn) Color(0xFFEF4444) else LocalContentColor.current,
+                    )
+                }
             }
             IconButton(onClick = onScreenshot) { Icon(Icons.Default.PhotoCamera, "Screenshot") }
             Spacer(Modifier.weight(1f))

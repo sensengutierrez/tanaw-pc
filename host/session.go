@@ -17,11 +17,13 @@ import (
 
 var errIDTaken = errors.New("ginagamit na ng ibang PC ang ID na ito")
 
-// Status is shown in the tray.
+// Status is shown in the tray (and drives the on-screen capture badge).
 type Status struct {
 	Connected bool
 	Viewers   int
 	Err       string
+	CamOn     bool // webcam is being streamed right now
+	MicOn     bool // PC microphone is being streamed right now
 }
 
 // Host keeps one connection to the relay open and streams the screen while
@@ -36,11 +38,23 @@ type Host struct {
 	viewers  map[string]bool // viewer id -> authenticated
 	settings StreamSettings
 	audio    AudioSettings
-	inflight int // frames sent but not yet shown by a viewer
+	mic      AudioSettings // PC microphone (off until a viewer turns it on)
+	cam      CamSettings   // webcam (off until a viewer turns it on)
+	cur      Status        // authoritative status, so partial updates don't drop fields
+	inflight int           // frames sent but not yet shown by a viewer
 	fails    []time.Time
 	wake     chan struct{}
 	// lastFrameForce asks the stream loop to send a frame even if the screen did not change.
 	lastFrameForce bool
+}
+
+// emit updates the shared status with f and notifies the listener (tray + badge).
+func (h *Host) emit(f func(*Status)) {
+	h.mu.Lock()
+	f(&h.cur)
+	s := h.cur
+	h.mu.Unlock()
+	h.status(s)
 }
 
 func NewHost(cfg *Config, fake bool, onStatus func(Status)) *Host {
@@ -84,14 +98,14 @@ func (h *Host) Run(ctx context.Context) {
 			h.cfgMu.Unlock()
 			c := h.config()
 			logf("ID was taken, new ID %s", c.PrettyID())
-			h.status(Status{Err: "bagong PC ID: " + c.PrettyID()})
+			h.emit(func(s *Status) { s.Err = "bagong PC ID: " + c.PrettyID() })
 		}
 		msg := "disconnected"
 		if err != nil {
 			msg = err.Error()
 		}
 		logf("relay: %s", msg)
-		h.status(Status{Connected: false, Err: msg})
+		h.emit(func(s *Status) { *s = Status{Connected: false, Err: msg} })
 		if time.Since(started) > time.Minute {
 			backoff = time.Second
 		}
@@ -133,9 +147,11 @@ func (h *Host) session(ctx context.Context) error {
 	h.viewers = map[string]bool{}
 	h.settings = defaultSettings()
 	h.audio = defaultAudio()
+	h.mic = defaultMic()
+	h.cam = defaultCam()
 	h.inflight = 0
 	h.mu.Unlock()
-	h.status(Status{Connected: true})
+	h.emit(func(s *Status) { *s = Status{Connected: true} })
 
 	sctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -144,6 +160,8 @@ func (h *Host) session(ctx context.Context) error {
 	go h.keepalive(sctx, conn, &lastRecv)
 	go h.streamLoop(sctx, conn)
 	go h.audioLoop(sctx, conn)
+	go h.micLoop(sctx, conn)
+	go h.camLoop(sctx, conn)
 
 	for {
 		typ, data, err := conn.Read(sctx)
@@ -224,7 +242,7 @@ func (h *Host) handle(ctx context.Context, conn *websocket.Conn, m map[string]an
 		n := h.authedLocked()
 		h.mu.Unlock()
 		logf("viewer %s left", v)
-		h.status(Status{Connected: true, Viewers: n})
+		h.emit(func(s *Status) { s.Connected = true; s.Viewers = n })
 	case "auth":
 		pw, _ := m["pw"].(string)
 		h.auth(ctx, conn, v, pw)
@@ -245,6 +263,23 @@ func (h *Host) handle(ctx context.Context, conn *websocket.Conn, m map[string]an
 			a.Rate = clampInt(num(m, "ar", a.Rate), 8000, 48000)
 			a.Channels = clampInt(num(m, "ach", a.Channels), 1, 2)
 			h.audio = a
+			// PC microphone: off unless the viewer explicitly turns it on.
+			mic := h.mic
+			if on, ok := m["mic"].(bool); ok {
+				mic.On = on
+			}
+			mic.Rate = clampInt(num(m, "micrate", mic.Rate), 8000, 48000)
+			h.mic = mic
+			// Webcam: off unless the viewer explicitly turns it on.
+			cam := h.cam
+			if on, ok := m["cam"].(bool); ok {
+				cam.On = on
+			}
+			cam.MaxWidth = num(m, "camw", cam.MaxWidth)
+			cam.Quality = num(m, "camq", cam.Quality)
+			cam.FPS = num(m, "camfps", cam.FPS)
+			cam.clamp()
+			h.cam = cam
 		}
 		h.mu.Unlock()
 		h.poke()
@@ -313,9 +348,12 @@ func (h *Host) auth(ctx context.Context, conn *websocket.Conn, v, pw string) {
 	logf("viewer %s: authenticated", v)
 	_ = writeJSON(ctx, conn, map[string]any{
 		"t": "auth_ok", "v": v,
-		"info": map[string]any{"name": cfg.Name, "monitors": monitorCount(h.fake), "version": version, "control": false},
+		"info": map[string]any{
+			"name": cfg.Name, "monitors": monitorCount(h.fake), "version": version, "control": false,
+			"cam": h.fake || cameraAvailable(), "mic": h.fake || micAvailable(),
+		},
 	})
-	h.status(Status{Connected: true, Viewers: n})
+	h.emit(func(s *Status) { s.Connected = true; s.Viewers = n })
 	h.mu.Lock()
 	h.lastFrameForce = true
 	h.mu.Unlock()
@@ -396,17 +434,45 @@ func (h *Host) streamLoop(ctx context.Context, conn *websocket.Conn) {
 	}
 }
 
-// audioLoop runs audio capture while someone is watching with sound on, and
-// restarts it when settings change or the sound device changes.
+// audioLoop streams the PC's system sound (speaker loopback).
 func (h *Host) audioLoop(ctx context.Context, conn *websocket.Conn) {
 	src := audioSource(systemAudio)
 	if h.fake {
 		src = fakeAudio
 	}
+	h.runAudioSupervisor(ctx, conn, src, 2, "audio",
+		func() AudioSettings { h.mu.Lock(); defer h.mu.Unlock(); return h.audio }, nil)
+}
+
+// micLoop streams the PC microphone. Because the person at the PC is being
+// listened to, it reports its active state so the tray + badge light up.
+func (h *Host) micLoop(ctx context.Context, conn *websocket.Conn) {
+	src := audioSource(micAudio)
+	if h.fake {
+		src = fakeAudio
+	}
+	h.runAudioSupervisor(ctx, conn, src, 4, "mic",
+		func() AudioSettings { h.mu.Lock(); defer h.mu.Unlock(); return h.mic },
+		func(on bool) { h.emit(func(s *Status) { s.MicOn = on }) })
+}
+
+// runAudioSupervisor captures while someone is watching and the source is on,
+// restarting it when settings change or the device changes. onActive (optional)
+// is called with true while capture is running and false when it stops.
+func (h *Host) runAudioSupervisor(ctx context.Context, conn *websocket.Conn, src audioSource, typ byte, tag string, getWant func() AudioSettings, onActive func(bool)) {
 	var running *AudioSettings
 	var stop context.CancelFunc = func() {}
+	active := false
+	setActive := func(on bool) {
+		if on != active {
+			active = on
+			if onActive != nil {
+				onActive(on)
+			}
+		}
+	}
 	done := make(chan error, 1)
-	defer func() { stop() }()
+	defer func() { stop(); setActive(false) }()
 	t := time.NewTicker(500 * time.Millisecond)
 	defer t.Stop()
 	failures := 0
@@ -418,15 +484,16 @@ func (h *Host) audioLoop(ctx context.Context, conn *websocket.Conn) {
 			if err != nil {
 				failures++
 				if failures <= 3 || failures%20 == 0 {
-					logf("audio: %v", err)
+					logf("%s: %v", tag, err)
 				}
 			}
 			running = nil
+			setActive(false)
 			stop()
 		case <-t.C:
 		}
+		want := getWant()
 		h.mu.Lock()
-		want := h.audio
 		watching := h.authedLocked() > 0
 		h.mu.Unlock()
 		wanted := watching && want.On
@@ -434,6 +501,7 @@ func (h *Host) audioLoop(ctx context.Context, conn *websocket.Conn) {
 			stop()
 			<-done
 			running = nil
+			setActive(false)
 		}
 		if running == nil && wanted {
 			if failures > 0 && failures%3 == 0 {
@@ -448,9 +516,82 @@ func (h *Host) audioLoop(ctx context.Context, conn *websocket.Conn) {
 			stop = cancel
 			w := want
 			running = &w
+			setActive(true)
 			go func() {
-				done <- runAudio(actx, src, w, func(pkt []byte) error {
+				done <- runAudio(actx, src, w, typ, func(pkt []byte) error {
 					wctx, c := context.WithTimeout(actx, 5*time.Second)
+					defer c()
+					return conn.Write(wctx, websocket.MessageBinary, pkt)
+				})
+			}()
+		}
+	}
+}
+
+// camLoop streams the webcam while a viewer has turned it on. Like the mic, it
+// reports its active state so the PC always shows the camera is in use.
+func (h *Host) camLoop(ctx context.Context, conn *websocket.Conn) {
+	src := cameraSource(captureCamera)
+	if h.fake {
+		src = fakeCamera
+	}
+	getWant := func() CamSettings { h.mu.Lock(); defer h.mu.Unlock(); return h.cam }
+	var stop context.CancelFunc = func() {}
+	running := false
+	active := false
+	setActive := func(on bool) {
+		if on != active {
+			active = on
+			h.emit(func(s *Status) { s.CamOn = on })
+		}
+	}
+	done := make(chan error, 1)
+	defer func() { stop(); setActive(false) }()
+	t := time.NewTicker(500 * time.Millisecond)
+	defer t.Stop()
+	failures := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case err := <-done:
+			if err != nil {
+				failures++
+				if failures <= 3 || failures%20 == 0 {
+					logf("camera: %v", err)
+				}
+			}
+			running = false
+			setActive(false)
+			stop()
+		case <-t.C:
+		}
+		want := getWant()
+		h.mu.Lock()
+		watching := h.authedLocked() > 0
+		h.mu.Unlock()
+		wanted := watching && want.On
+		if running && !wanted {
+			stop()
+			<-done
+			running = false
+			setActive(false)
+		}
+		if !running && wanted {
+			if failures > 0 && failures%3 == 0 {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(5 * time.Second):
+				}
+			}
+			actx, cancel := context.WithCancel(ctx)
+			stop = cancel
+			running = true
+			setActive(true)
+			go func() {
+				done <- runCamera(actx, src, getWant, func(pkt []byte) error {
+					wctx, c := context.WithTimeout(actx, 10*time.Second)
 					defer c()
 					return conn.Write(wctx, websocket.MessageBinary, pkt)
 				})
