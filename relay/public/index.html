@@ -81,9 +81,12 @@
   let frames = 0, bytes = 0, lastStat = performance.now(), frameW = 0, frameH = 0;
 
   const saved = JSON.parse(localStorage.getItem("tanaw") || "{}");
-  const hashId = (location.hash.match(/id=([0-9 ]+)/) || [])[1];
+  // Scanned QR / shared link: "#c=<id>.<password>" (also legacy "#id=").
+  const connect = (location.hash.match(/c=([0-9]{9})\.([^&\s]+)/) || []);
+  const hashId = connect[1] || (location.hash.match(/id=([0-9 ]+)/) || [])[1];
   $("pcid").value = fmtId(hashId || saved.id || "");
-  if (saved.pw) $("pw").value = saved.pw;
+  if (connect[2]) $("pw").value = decodeURIComponent(connect[2]);
+  else if (saved.pw) $("pw").value = saved.pw;
   if (saved.quality) $("quality").value = saved.quality;
   let soundOn = saved.sound !== false;
   $("snd").textContent = soundOn ? "🔊" : "🔇";
@@ -273,8 +276,8 @@
   // If the phone suspended audio (screen off etc), a tap brings it back.
   document.addEventListener("pointerdown", () => { if (soundOn) audioUnlock(); });
 
-  // Paired before? Connect right away, nothing to type.
-  if (saved.id && saved.pw && !location.hash.includes("logout")) {
+  // Just scanned a QR, or paired before? Connect right away, nothing to type.
+  if ((connect[2] || (saved.id && saved.pw)) && !location.hash.includes("logout")) {
     setTimeout(start, 0);
   }
   // Coming back to the tab (phone unlocked): reconnect immediately if needed.

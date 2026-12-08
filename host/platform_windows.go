@@ -203,6 +203,7 @@ func runTray(ctx context.Context, app *App) {
 		pwItem := systray.AddMenuItem("Password: "+app.cfg.Password+"   (i-click para kopyahin)", "")
 		newPw := systray.AddMenuItem("Gumawa ng bagong password", "Lahat ng phone ay kailangang mag-type ulit ng password")
 		systray.AddSeparator()
+		showQR := systray.AddMenuItem("Ipakita ang QR code (i-scan sa phone)", "")
 		openViewer := systray.AddMenuItem("Buksan ang viewer sa browser", "")
 		checkUpd := systray.AddMenuItem("Mag-check ng update", "")
 		autoItem := systray.AddMenuItemCheckbox("Kusang magbukas pag nag-login", "", autostartEnabled())
@@ -252,6 +253,12 @@ func runTray(ctx context.Context, app *App) {
 					}
 					pwItem.SetTitle("Password: " + pw + "   (i-click para kopyahin)")
 					_ = clipboard.WriteAll(pw)
+				case <-showQR.ClickedCh:
+					if path, err := writeQRPNG(app.host.config()); err != nil {
+						logf("qr: %v", err)
+					} else {
+						_ = exec.Command("explorer", path).Start()
+					}
 				case <-openViewer.ClickedCh:
 					openURL(app.viewerURL())
 				case <-checkUpd.ClickedCh:
