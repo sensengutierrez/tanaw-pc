@@ -1,2 +1,53 @@
-# tanaw-pc
-tingnan ang screen ng Windows PC mo mula sa Android phone, kahit saan ka man.
+# TanawPC
+
+Tingnan (at pakinggan) ang screen ng Windows PC mo mula sa phone, kahit nasa ibang lugar ka.
+
+```
+ Windows PC (TanawPC.exe, nasa tray)  ──wss──▶  Relay (Cloudflare, libre)  ◀──wss──  Phone (browser ngayon, APK sunod)
+```
+
+- **host/**: ang Windows program (Go, isang `.exe`, walang installer, walang admin).
+  - Naka-tago sa tray (icon na mata sa may orasan). Walang popup.
+  - Kusang nagbubukas pag nag-login ka sa Windows, at kusang nagre-reconnect pag nagising mula sa sleep o nagpalit ng Wi-Fi.
+  - Nagse-stream lang ng screen at tunog **habang may nanonood** (nagiging pula ang icon), kaya tipid sa data at CPU.
+  - Kusang nag-a-update mula sa GitHub Releases (sinusuri ang SHA-256 bago palitan).
+- **relay/**: Cloudflare Worker + Durable Object na nagpapasa ng data sa pagitan ng PC at phone. Ito rin ang nagse-serve ng web viewer.
+- **PROTOCOL.md**: listahan ng mga mensahe (para sa APK at sa remote control mamaya).
+
+## Paano gamitin
+
+1. I-download ang `TanawPC.exe` sa [Releases](../../releases/latest) at i-double-click sa PC. Kokopyahin nito ang sarili sa
+   `%LOCALAPPDATA%\Programs\TanawPC` at magsisimula sa tray.
+2. I-click ang icon na mata sa tray: makikita mo ang **PC ID** at **Password** (i-click para kopyahin).
+3. Sa phone, buksan ang relay URL (hal. `https://tanaw-relay.<pangalan-mo>.workers.dev`), ilagay ang ID at password, Kumonekta.
+   Natatandaan ito ng phone, kaya sa susunod diretso na.
+
+Mga limitasyon ngayon: tinitingnan lang (walang mouse/keyboard control pa), at gumagana pagkatapos mag-login sa Windows
+(hindi sa lock/login screen). Hindi pa naka-code-sign ang `.exe`, kaya sa unang bukas baka lumabas ang SmartScreen:
+"More info" → "Run anyway".
+
+## Setup ng relay (isang beses lang)
+
+1. Gumawa ng libreng account sa <https://dash.cloudflare.com/sign-up>.
+2. My Profile → API Tokens → Create Token → template **Edit Cloudflare Workers** → Create. Kopyahin ang token.
+3. Kopyahin din ang **Account ID** (nasa Workers & Pages overview, kanang bahagi).
+4. Dito sa repo: Settings → Secrets and variables → Actions → New repository secret:
+   `CLOUDFLARE_API_TOKEN` at `CLOUDFLARE_ACCOUNT_ID`.
+5. Patakbuhin ang workflow **Relay deploy (Cloudflare)**. Nasa summary ang relay URL.
+6. Settings → Secrets and variables → Actions → **Variables** → `RELAY_URL` = ang URL na iyon.
+
+## Paglabas ng bagong bersyon
+
+Palitan ang numero sa `host/VERSION` (hal. `0.1.0` → `0.1.1`) at i-push sa `main`. Gagawa ang CI ng GitHub Release, at
+kusang mag-a-update ang mga PC sa loob ng mga 6 na oras (o agad, gamit ang "Mag-check ng update" sa tray).
+
+## Development
+
+```sh
+# relay + viewer, lokal
+cd relay && npm ci && npx wrangler dev
+# host sa Linux na may test pattern at test beep (walang tray)
+cd host && TANAW_FAKE_SCREEN=1 go run . --headless --relay http://127.0.0.1:8787
+# Windows build
+cd host && GOOS=windows go build -ldflags "-H windowsgui" -o TanawPC.exe .
+```

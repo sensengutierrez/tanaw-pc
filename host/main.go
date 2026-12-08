@@ -1,0 +1,116 @@
+// TanawPC host: runs on the Windows PC, keeps a connection to the relay, and
+// streams the screen to a phone that knows this PC's ID and password.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/signal"
+	"path/filepath"
+)
+
+// Set at build time with -ldflags "-X main.version=... -X main.defaultRelay=... -X main.updateRepo=...".
+var (
+	version      = "0.0.0-dev"
+	defaultRelay = ""
+	updateRepo   = "sensengutierrez/tanaw-pc"
+)
+
+var logger = log.New(os.Stderr, "", log.LstdFlags)
+
+func logf(format string, args ...any) { logger.Printf(format, args...) }
+
+func setupLog() {
+	_ = os.MkdirAll(dataDir(), 0o700)
+	p := filepath.Join(dataDir(), "log.txt")
+	if fi, err := os.Stat(p); err == nil && fi.Size() > 1<<20 {
+		_ = os.Rename(p, p+".1")
+	}
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	var w io.Writer = f
+	if isConsole() {
+		w = io.MultiWriter(f, os.Stderr)
+	}
+	logger.SetOutput(w)
+}
+
+func main() {
+	headless := flag.Bool("headless", false, "no tray icon (for testing)")
+	relay := flag.String("relay", "", "relay URL override, e.g. https://tanaw-relay.example.workers.dev")
+	noInstall := flag.Bool("no-install", false, "run from here without copying to the install folder")
+	uninstall := flag.Bool("uninstall", false, "remove auto-start and quit")
+	showVersion := flag.Bool("version", false, "print version")
+	flag.Bool("updated", false, "set after an auto-update restart")
+	flag.Bool("autostart", false, "set when Windows starts us at login")
+	flag.Parse()
+
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
+	setupLog()
+	logf("TanawPC %s starting (%s)", version, currentExe())
+
+	if *uninstall {
+		if err := setAutostart(false); err != nil {
+			logf("uninstall: %v", err)
+		}
+		return
+	}
+
+	// First run from Downloads etc: copy to the install folder, enable
+	// auto-start, start the installed copy and quit.
+	if !*noInstall && !*headless {
+		if done, err := installIfNeeded(); err != nil {
+			logf("install: %v (running from here instead)", err)
+		} else if done {
+			return
+		}
+	}
+
+	release, ok := singleInstance()
+	if !ok {
+		logf("another TanawPC is already running")
+		return
+	}
+	defer release()
+	prepareCapture()
+	cleanupOldExe()
+
+	cfg, created, err := loadConfig()
+	if err != nil {
+		logf("config: %v", err)
+	}
+	if *relay != "" {
+		cfg.Relay = *relay
+	}
+	if cfg.RelayURL() == "" {
+		logf("no relay URL: set \"relay\" in %s", configPath())
+	}
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+
+	app := &App{cfg: cfg, cancel: cancel}
+	app.host = NewHost(cfg, os.Getenv("TANAW_FAKE_SCREEN") == "1", app.setStatus)
+	go app.host.Run(ctx)
+	go updateLoop(ctx, app.applyUpdate)
+
+	if created {
+		logf("first run: ID %s", cfg.PrettyID())
+	}
+
+	if *headless {
+		logf("headless: ID %s password %s relay %s", cfg.PrettyID(), cfg.Password, cfg.RelayURL())
+		<-ctx.Done()
+		return
+	}
+	runTray(ctx, app) // blocks until Quit
+}

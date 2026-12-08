@@ -1,0 +1,460 @@
+package main
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+var errIDTaken = errors.New("ginagamit na ng ibang PC ang ID na ito")
+
+// Status is shown in the tray.
+type Status struct {
+	Connected bool
+	Viewers   int
+	Err       string
+}
+
+// Host keeps one connection to the relay open and streams the screen while
+// at least one viewer has given the right password.
+type Host struct {
+	cfgMu    sync.Mutex
+	cfg      *Config
+	fake     bool
+	onStatus func(Status)
+
+	mu       sync.Mutex
+	viewers  map[string]bool // viewer id -> authenticated
+	settings StreamSettings
+	audio    AudioSettings
+	inflight int // frames sent but not yet shown by a viewer
+	fails    []time.Time
+	wake     chan struct{}
+	// lastFrameForce asks the stream loop to send a frame even if the screen did not change.
+	lastFrameForce bool
+}
+
+func NewHost(cfg *Config, fake bool, onStatus func(Status)) *Host {
+	return &Host{cfg: cfg, fake: fake, onStatus: onStatus, wake: make(chan struct{}, 1)}
+}
+
+func (h *Host) config() Config {
+	h.cfgMu.Lock()
+	defer h.cfgMu.Unlock()
+	return *h.cfg
+}
+
+// SetPassword changes the password; viewers already watching stay connected.
+func (h *Host) SetPassword(pw string) error {
+	h.cfgMu.Lock()
+	defer h.cfgMu.Unlock()
+	h.cfg.Password = pw
+	return saveConfig(h.cfg)
+}
+
+func (h *Host) status(s Status) {
+	if h.onStatus != nil {
+		h.onStatus(s)
+	}
+}
+
+// Run connects forever, reconnecting with backoff, until ctx is done.
+func (h *Host) Run(ctx context.Context) {
+	backoff := time.Second
+	for ctx.Err() == nil {
+		started := time.Now()
+		err := h.session(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if errors.Is(err, errIDTaken) {
+			// Another PC already owns this random ID (very rare): pick a new one.
+			h.cfgMu.Lock()
+			h.cfg.ID = randDigits(9)
+			_ = saveConfig(h.cfg)
+			h.cfgMu.Unlock()
+			c := h.config()
+			logf("ID was taken, new ID %s", c.PrettyID())
+			h.status(Status{Err: "bagong PC ID: " + c.PrettyID()})
+		}
+		msg := "disconnected"
+		if err != nil {
+			msg = err.Error()
+		}
+		logf("relay: %s", msg)
+		h.status(Status{Connected: false, Err: msg})
+		if time.Since(started) > time.Minute {
+			backoff = time.Second
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		if backoff < 15*time.Second {
+			backoff *= 2
+		}
+	}
+}
+
+func (h *Host) session(ctx context.Context) error {
+	cfg := h.config()
+	base := cfg.RelayURL()
+	if base == "" {
+		return errors.New("walang relay URL sa config")
+	}
+	u := strings.Replace(base, "https://", "wss://", 1)
+	u = strings.Replace(u, "http://", "ws://", 1)
+	u = fmt.Sprintf("%s/ws/host/%s?key=%s", u, cfg.ID, url.QueryEscape(cfg.HostKey))
+
+	dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	conn, resp, err := websocket.Dial(dctx, u, nil)
+	cancel()
+	if err != nil {
+		if resp != nil && resp.StatusCode == 403 {
+			return errIDTaken
+		}
+		return err
+	}
+	defer conn.CloseNow()
+	conn.SetReadLimit(64 << 10)
+	logf("relay: connected to %s as %s", base, cfg.ID)
+
+	h.mu.Lock()
+	h.viewers = map[string]bool{}
+	h.settings = defaultSettings()
+	h.audio = defaultAudio()
+	h.inflight = 0
+	h.mu.Unlock()
+	h.status(Status{Connected: true})
+
+	sctx, stop := context.WithCancel(ctx)
+	defer stop()
+	var lastRecv atomic.Int64
+	lastRecv.Store(time.Now().UnixNano())
+	go h.keepalive(sctx, conn, &lastRecv)
+	go h.streamLoop(sctx, conn)
+	go h.audioLoop(sctx, conn)
+
+	for {
+		typ, data, err := conn.Read(sctx)
+		if err != nil {
+			return err
+		}
+		lastRecv.Store(time.Now().UnixNano())
+		if typ != websocket.MessageText {
+			continue
+		}
+		var m map[string]any
+		if json.Unmarshal(data, &m) != nil {
+			continue
+		}
+		h.handle(sctx, conn, m)
+	}
+}
+
+// keepalive pings the relay and drops the connection when it is dead, so we
+// reconnect fast after Wi-Fi changes or after the PC wakes from sleep.
+func (h *Host) keepalive(ctx context.Context, conn *websocket.Conn, lastRecv *atomic.Int64) {
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	lastTick := time.Now().Round(0) // wall clock: jumps forward across sleep
+	lastPing := time.Time{}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		now := time.Now().Round(0)
+		if now.Sub(lastTick) > 30*time.Second {
+			logf("relay: PC woke from sleep, reconnecting")
+			conn.CloseNow()
+			return
+		}
+		lastTick = now
+		if time.Since(time.Unix(0, lastRecv.Load())) > 50*time.Second {
+			logf("relay: no answer for 50s, reconnecting")
+			conn.CloseNow()
+			return
+		}
+		if time.Since(lastPing) >= 20*time.Second {
+			lastPing = time.Now()
+			_ = writeJSON(ctx, conn, map[string]any{"t": "ping"})
+		}
+	}
+}
+
+func writeJSON(ctx context.Context, conn *websocket.Conn, v any) error {
+	b, _ := json.Marshal(v)
+	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return conn.Write(wctx, websocket.MessageText, b)
+}
+
+func num(m map[string]any, k string, def int) int {
+	if f, ok := m[k].(float64); ok {
+		return int(f)
+	}
+	return def
+}
+
+func (h *Host) handle(ctx context.Context, conn *websocket.Conn, m map[string]any) {
+	t, _ := m["t"].(string)
+	v, _ := m["v"].(string)
+	switch t {
+	case "join":
+		h.mu.Lock()
+		h.viewers[v] = false
+		h.mu.Unlock()
+		logf("viewer %s joined", v)
+	case "leave":
+		h.mu.Lock()
+		delete(h.viewers, v)
+		h.inflight = 0
+		n := h.authedLocked()
+		h.mu.Unlock()
+		logf("viewer %s left", v)
+		h.status(Status{Connected: true, Viewers: n})
+	case "auth":
+		pw, _ := m["pw"].(string)
+		h.auth(ctx, conn, v, pw)
+	case "set":
+		h.mu.Lock()
+		if h.viewers[v] {
+			s := h.settings
+			s.MaxWidth = num(m, "w", s.MaxWidth)
+			s.Quality = num(m, "q", s.Quality)
+			s.FPS = num(m, "fps", s.FPS)
+			s.Monitor = num(m, "mon", s.Monitor)
+			s.clamp()
+			h.settings = s
+			a := h.audio
+			if on, ok := m["audio"].(bool); ok {
+				a.On = on
+			}
+			a.Rate = clampInt(num(m, "ar", a.Rate), 8000, 48000)
+			a.Channels = clampInt(num(m, "ach", a.Channels), 1, 2)
+			h.audio = a
+		}
+		h.mu.Unlock()
+		h.poke()
+	case "ack":
+		h.mu.Lock()
+		if h.inflight > 0 {
+			h.inflight--
+		}
+		h.mu.Unlock()
+		h.poke()
+	case "input":
+		// Reserved for remote mouse/keyboard control (not enabled yet).
+	}
+}
+
+func (h *Host) poke() {
+	select {
+	case h.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (h *Host) authedLocked() int {
+	n := 0
+	for _, ok := range h.viewers {
+		if ok {
+			n++
+		}
+	}
+	return n
+}
+
+// auth checks a viewer's password, with a lockout after 5 wrong tries in 5 minutes.
+func (h *Host) auth(ctx context.Context, conn *websocket.Conn, v, pw string) {
+	cfg := h.config()
+	now := time.Now()
+	h.mu.Lock()
+	recent := h.fails[:0]
+	for _, f := range h.fails {
+		if now.Sub(f) < 5*time.Minute {
+			recent = append(recent, f)
+		}
+	}
+	h.fails = recent
+	locked := len(h.fails) >= 5
+	h.mu.Unlock()
+
+	if locked {
+		logf("viewer %s: auth refused (locked out)", v)
+		_ = writeJSON(ctx, conn, map[string]any{"t": "auth_fail", "v": v, "reason": "locked"})
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(pw), []byte(cfg.Password)) != 1 {
+		h.mu.Lock()
+		h.fails = append(h.fails, now)
+		h.mu.Unlock()
+		logf("viewer %s: wrong password", v)
+		_ = writeJSON(ctx, conn, map[string]any{"t": "auth_fail", "v": v})
+		return
+	}
+	h.mu.Lock()
+	h.viewers[v] = true
+	h.inflight = 0
+	n := h.authedLocked()
+	h.mu.Unlock()
+	logf("viewer %s: authenticated", v)
+	_ = writeJSON(ctx, conn, map[string]any{
+		"t": "auth_ok", "v": v,
+		"info": map[string]any{"name": cfg.Name, "monitors": monitorCount(h.fake), "version": version, "control": false},
+	})
+	h.status(Status{Connected: true, Viewers: n})
+	h.mu.Lock()
+	h.lastFrameForce = true
+	h.mu.Unlock()
+	h.poke()
+}
+
+// streamLoop captures and sends frames while someone is watching.
+// Flow control: at most 2 frames in flight; a viewer "ack" frees a slot, so a
+// slow phone connection automatically gets fewer frames instead of lag.
+func (h *Host) streamLoop(ctx context.Context, conn *websocket.Conn) {
+	capt := &Capturer{fake: h.fake}
+	var last time.Time
+	lockedNoted := false
+	keyframe := time.Now()
+	for {
+		h.mu.Lock()
+		watching := h.authedLocked() > 0
+		s := h.settings
+		inflight := h.inflight
+		force := h.lastFrameForce
+		h.mu.Unlock()
+
+		if !watching || inflight >= 2 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-h.wake:
+			case <-time.After(3 * time.Second):
+				// Recover if acks were lost.
+				if watching {
+					h.mu.Lock()
+					h.inflight = 0
+					h.mu.Unlock()
+				}
+			}
+			continue
+		}
+		if wait := time.Second/time.Duration(s.FPS) - time.Since(last); wait > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-h.wake:
+			case <-time.After(wait):
+			}
+			continue
+		}
+
+		last = time.Now()
+		// Re-send an unchanged screen every 5s so a new viewer always gets a picture.
+		if time.Since(keyframe) > 5*time.Second {
+			force = true
+		}
+		frame, err := capt.Grab(s, force)
+		if err != nil {
+			if !lockedNoted {
+				lockedNoted = true
+				_ = writeJSON(ctx, conn, map[string]any{"t": "note", "msg": "Hindi makuha ang screen (naka-lock o nasa login screen ang PC)."})
+			}
+			continue
+		}
+		lockedNoted = false
+		if frame == nil {
+			continue
+		}
+		keyframe = time.Now()
+		h.mu.Lock()
+		h.lastFrameForce = false
+		h.inflight++
+		h.mu.Unlock()
+		wctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		err = conn.Write(wctx, websocket.MessageBinary, frame)
+		cancel()
+		if err != nil {
+			logf("send frame: %v", err)
+			conn.CloseNow()
+			return
+		}
+	}
+}
+
+// audioLoop runs audio capture while someone is watching with sound on, and
+// restarts it when settings change or the sound device changes.
+func (h *Host) audioLoop(ctx context.Context, conn *websocket.Conn) {
+	src := audioSource(systemAudio)
+	if h.fake {
+		src = fakeAudio
+	}
+	var running *AudioSettings
+	var stop context.CancelFunc = func() {}
+	done := make(chan error, 1)
+	defer func() { stop() }()
+	t := time.NewTicker(500 * time.Millisecond)
+	defer t.Stop()
+	failures := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case err := <-done:
+			if err != nil {
+				failures++
+				if failures <= 3 || failures%20 == 0 {
+					logf("audio: %v", err)
+				}
+			}
+			running = nil
+			stop()
+		case <-t.C:
+		}
+		h.mu.Lock()
+		want := h.audio
+		watching := h.authedLocked() > 0
+		h.mu.Unlock()
+		wanted := watching && want.On
+		if running != nil && (!wanted || *running != want) {
+			stop()
+			<-done
+			running = nil
+		}
+		if running == nil && wanted {
+			if failures > 0 && failures%3 == 0 {
+				// Back off a little if the device keeps failing.
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(5 * time.Second):
+				}
+			}
+			actx, cancel := context.WithCancel(ctx)
+			stop = cancel
+			w := want
+			running = &w
+			go func() {
+				done <- runAudio(actx, src, w, func(pkt []byte) error {
+					wctx, c := context.WithTimeout(actx, 5*time.Second)
+					defer c()
+					return conn.Write(wctx, websocket.MessageBinary, pkt)
+				})
+			}()
+		}
+	}
+}

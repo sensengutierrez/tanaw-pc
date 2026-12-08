@@ -1,0 +1,63 @@
+name: Windows app release
+
+# Bump host/VERSION and push to main: CI builds TanawPC.exe and publishes a
+# GitHub Release. Installed PCs pick it up by themselves within ~6 hours.
+on:
+  push:
+    branches: [main]
+    paths: ["host/**", ".github/workflows/windows-release.yml"]
+  pull_request:
+    paths: ["host/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: host/go.mod
+          cache-dependency-path: host/go.sum
+      - name: Test
+        working-directory: host
+        run: |
+          go vet ./...
+          GOOS=windows go vet ./...
+          go test ./...
+      - name: Build TanawPC.exe
+        working-directory: host
+        env:
+          RELAY_URL: ${{ vars.RELAY_URL }}
+        run: |
+          VERSION=$(tr -d ' \r\n' < VERSION)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          mkdir -p ../dist
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
+            -ldflags "-s -w -H windowsgui -X main.version=$VERSION -X main.defaultRelay=$RELAY_URL -X main.updateRepo=${{ github.repository }}" \
+            -o ../dist/TanawPC.exe .
+          cd ../dist && sha256sum TanawPC.exe > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TanawPC-windows
+          path: dist/
+      - name: Publish release (only when VERSION is new)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELAY_URL: ${{ vars.RELAY_URL }}
+        run: |
+          if [ -z "$RELAY_URL" ]; then
+            echo "::warning::Repo variable RELAY_URL is not set; not publishing a release."
+            exit 0
+          fi
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; bump host/VERSION to publish a new one."
+            exit 0
+          fi
+          gh release create "$TAG" dist/TanawPC.exe dist/SHA256SUMS.txt \
+            --title "TanawPC $TAG" --notes "I-download ang TanawPC.exe at i-double-click sa PC. Kusang mag-a-update ang mga naka-install na."
