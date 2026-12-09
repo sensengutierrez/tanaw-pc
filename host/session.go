@@ -317,6 +317,16 @@ func (h *Host) handle(ctx context.Context, conn *websocket.Conn, m map[string]an
 		if authed {
 			applyInput(m, controlBounds(mon))
 		}
+	case "chat":
+		// A message typed on the phone, shown as a visible popup on this PC.
+		h.mu.Lock()
+		authed := h.viewers[v]
+		h.mu.Unlock()
+		if authed {
+			if msg, ok := m["msg"].(string); ok {
+				showChatMessage(msg)
+			}
+		}
 	}
 }
 

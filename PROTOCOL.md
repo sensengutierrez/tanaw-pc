@@ -22,6 +22,7 @@ The password is checked by the **PC**, not the relay. The relay only forwards fr
 | relay → host | `{"t":"join","v":..}` / `{"t":"leave","v":..}` | viewer connected / left |
 | any → relay | `{"t":"ping"}` → `{"t":"pong"}` | keepalive |
 | viewer → host | `{"t":"input","a":...}` | remote control; only honoured for an authed viewer while the PC has control enabled (see below) |
+| viewer → host | `{"t":"chat","msg":"..."}` | shows a visible popup on the PC (for an authed viewer). It is a message to whoever is at the PC, not a hidden channel. |
 
 ## Remote control (`input`)
 

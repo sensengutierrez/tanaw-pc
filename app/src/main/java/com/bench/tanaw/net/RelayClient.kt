@@ -128,6 +128,11 @@ class RelayClient(
 
     fun ctlText(s: String) = control(JSONObject().put("a", "text").put("s", s))
 
+    /** Send a chat message that pops up on the PC being viewed. */
+    fun sendChat(msg: String) {
+        if (authed && msg.isNotBlank()) send(JSONObject().put("t", "chat").put("msg", msg))
+    }
+
     fun ctlKey(k: String, mods: List<String> = emptyList()) {
         val o = JSONObject().put("a", "key").put("k", k)
         if (mods.isNotEmpty()) o.put("mods", org.json.JSONArray(mods))
