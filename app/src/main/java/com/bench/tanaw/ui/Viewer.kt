@@ -68,6 +68,7 @@ fun ViewerScreen(
     var muted by remember { mutableStateOf(false) }
     var controlOn by remember { mutableStateOf(false) }
     var keyboardOn by remember { mutableStateOf(false) }
+    var showChat by remember { mutableStateOf(false) }
 
     // Control only makes sense once the PC says it allows it.
     if (!client.controlSupported && controlOn) { controlOn = false; keyboardOn = false }
@@ -209,6 +210,7 @@ fun ViewerScreen(
                 controlOn = controlOn,
                 onControl = { controlOn = !controlOn; if (!controlOn) keyboardOn = false },
                 keyboardOn = keyboardOn, onKeyboard = { keyboardOn = !keyboardOn },
+                onChat = { showChat = true },
                 onScreenshot = {
                     val b = client.frame
                     val ok = b != null && saveScreenshot(context, b)
@@ -219,6 +221,44 @@ fun ViewerScreen(
             )
         }
     }
+
+    if (showChat) {
+        ChatDialog(
+            onDismiss = { showChat = false },
+            onSend = { msg ->
+                client.sendChat(msg)
+                showChat = false
+                scope.launch { snackbar.showSnackbar(tr("Naipadala sa PC", "Sent to the PC")) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ChatDialog(onDismiss: () -> Unit, onSend: (String) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("Mag-chat sa PC", "Chat to the PC")) },
+        text = {
+            Column {
+                Text(
+                    tr("Lalabas ito bilang popup sa PC na nire-remote mo.", "This shows as a popup on the PC you're viewing."),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = text, onValueChange = { text = it },
+                    placeholder = { Text(tr("Isulat ang mensahe…", "Write a message…")) },
+                    modifier = Modifier.fillMaxWidth(), minLines = 2,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = text.isNotBlank(), onClick = { onSend(text) }) { Text(tr("Ipadala", "Send")) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Kanselahin", "Cancel")) } },
+    )
 }
 
 @Composable
@@ -335,6 +375,7 @@ private fun BoxScope.SideMenuBar(
     muted: Boolean, onMute: () -> Unit,
     controlOn: Boolean, onControl: () -> Unit,
     keyboardOn: Boolean, onKeyboard: () -> Unit,
+    onChat: () -> Unit,
     onScreenshot: () -> Unit,
     onInfo: (String) -> Unit,
     onExit: () -> Unit,
@@ -410,6 +451,7 @@ private fun BoxScope.SideMenuBar(
                         else -> LocalContentColor.current
                     })
             }
+            IconButton(onClick = { tap(onChat) }) { Icon(Icons.Default.Chat, tr("Mag-chat sa PC", "Chat to PC")) }
             IconButton(onClick = { tap(onScreenshot) }) { Icon(Icons.Default.PhotoCamera, tr("Screenshot", "Screenshot")) }
         }
     }
