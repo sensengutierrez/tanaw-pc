@@ -32,6 +32,14 @@ import com.bench.tanaw.net.RelayClient
 import kotlinx.coroutines.launch
 import kotlin.math.min
 
+/** Quality labels, localized (the enum's own label is only a fallback id). */
+@Composable
+private fun Quality.locLabel(): String = when (this) {
+    Quality.Low -> tr("Mababa (tipid data)", "Low (saves data)")
+    Quality.Mid -> tr("Katamtaman", "Medium")
+    Quality.High -> tr("Malinaw", "High")
+}
+
 @Composable
 fun ViewerScreen(
     device: Device,
@@ -198,25 +206,52 @@ fun ViewerScreen(
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
-            StatusOverlay(client.state, client.note, device)
+            StatusOverlay(client.state, client.note, device, hasFrame = bmp != null)
         }
     }
 }
 
 @Composable
-private fun StatusOverlay(state: ConnState, note: String?, device: Device) {
-    val text = when (state) {
+private fun StatusOverlay(state: ConnState, note: String?, device: Device, hasFrame: Boolean) {
+    // Connecting/reconnecting and streaming notes are shown as a small, unobtrusive
+    // chip at the top — never a big block in the center of the screen.
+    val chip = when (state) {
         ConnState.Connecting -> tr("Kumokonekta…", "Connecting…")
-        ConnState.HostOffline -> tr("Offline ang PC. Hihintayin itong mag-online…\n(Naka-on at naka-login ba ang PC?)", "The PC is offline. Waiting for it to come online…\n(Is the PC on and logged in?)")
         ConnState.Authenticating -> tr("Sinusuri ang password…", "Checking password…")
+        ConnState.Streaming -> note
+        else -> null
+    }
+    val center = when (state) {
+        ConnState.HostOffline -> tr("Offline ang PC. Hihintayin itong mag-online…\n(Naka-on at naka-login ba ang PC?)", "The PC is offline. Waiting for it to come online…\n(Is the PC on and logged in?)")
         ConnState.WrongPassword -> tr("Mali ang password para sa ", "Wrong password for ") + device.name + "."
         ConnState.Locked -> tr("Masyadong maraming maling subok. Maghintay ng ilang minuto.", "Too many wrong attempts. Wait a few minutes.")
-        ConnState.Streaming -> note
         ConnState.Error -> tr("May problema sa koneksyon.", "There is a connection problem.")
+        else -> null
     }
-    if (text != null) {
-        Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-            Text(text, color = Color(0xFFCBD2DE), textAlign = TextAlign.Center)
+    Box(Modifier.fillMaxSize()) {
+        if (chip != null) {
+            Text(
+                chip, color = Color(0xFFE6EDF7), style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.align(Alignment.TopCenter).padding(10.dp)
+                    .background(Color(0xCC1B1F27), androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+        // A real problem gets a centered message only when there is no picture
+        // behind it; otherwise it's a top chip so it doesn't cover the screen.
+        if (center != null) {
+            if (hasFrame) {
+                Text(
+                    center, color = Color(0xFFFFD7D7), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(10.dp)
+                        .background(Color(0xCC3A1B1B), androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            } else {
+                Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                    Text(center, color = Color(0xFFCBD2DE), textAlign = TextAlign.Center)
+                }
+            }
         }
     }
 }
@@ -372,11 +407,11 @@ private fun QualityMenu(quality: Quality, onQuality: (Quality) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         TextButton(onClick = { open = true }) {
-            Icon(Icons.Default.Tune, null); Spacer(Modifier.width(4.dp)); Text(quality.label.substringBefore(" ("))
+            Icon(Icons.Default.Tune, null); Spacer(Modifier.width(4.dp)); Text(quality.locLabel().substringBefore(" ("))
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             Quality.entries.forEach { q ->
-                DropdownMenuItem(text = { Text(q.label) }, onClick = { open = false; onQuality(q) })
+                DropdownMenuItem(text = { Text(q.locLabel()) }, onClick = { open = false; onQuality(q) })
             }
         }
     }

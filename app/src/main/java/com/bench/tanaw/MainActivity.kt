@@ -13,8 +13,11 @@ import androidx.lifecycle.lifecycleScope
 import com.bench.tanaw.data.Device
 import com.bench.tanaw.data.DeviceStore
 import com.bench.tanaw.data.parseConnect
+import android.content.pm.ActivityInfo
+import androidx.compose.runtime.LaunchedEffect
 import com.bench.tanaw.ui.DeviceListScreen
 import com.bench.tanaw.ui.L
+import com.bench.tanaw.ui.Settings
 import com.bench.tanaw.ui.TanawTheme
 import com.bench.tanaw.ui.ViewerScreen
 import com.bench.tanaw.update.Updater
@@ -32,9 +35,17 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         store = DeviceStore(this)
         L.init(this)
+        Settings.init(this)
 
         setContent {
             TanawTheme {
+                // Auto-rotate: when on, rotate by sensor even if the phone's own
+                // auto-rotate is off; when off, follow the phone.
+                LaunchedEffect(Settings.autoRotate) {
+                    requestedOrientation = if (Settings.autoRotate)
+                        ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                    else ActivityInfo.SCREEN_ORIENTATION_USER
+                }
                 var devices by remember { mutableStateOf(store.all()) }
                 var active by remember { mutableStateOf<Device?>(null) }
                 var update by remember { mutableStateOf<Updater.Release?>(null) }

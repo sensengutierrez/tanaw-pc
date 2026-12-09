@@ -1,21 +1,28 @@
 package com.bench.tanaw.ui
 
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import com.bench.tanaw.data.Device
 import com.bench.tanaw.data.parseConnect
 import com.bench.tanaw.update.Updater
@@ -63,7 +70,7 @@ fun DeviceListScreen(
                         Text("TanawPC")
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Panel),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Panel, scrolledContainerColor = Panel),
                 actions = {
                     IconButton(onClick = { showSettings = true }) {
                         Icon(Icons.Default.Settings, tr("Mga setting", "Settings"))
@@ -71,6 +78,7 @@ fun DeviceListScreen(
                 },
             )
         },
+        containerColor = Color.Transparent,
         floatingActionButton = {
             if (devices.isNotEmpty()) {
                 ExtendedFloatingActionButton(
@@ -117,21 +125,145 @@ fun DeviceListScreen(
     }
 }
 
+// Our own apps, shown at the bottom of Settings with a clickable download link.
+private data class OurApp(val name: String, val desc: Pair<String, String>, val url: String)
+
+private val ourApps = listOf(
+    OurApp("TanawPC", "Remote screen + kontrol" to "Remote screen + control",
+        "https://github.com/sensengutierrez/tanaw-pc/releases/latest"),
+    OurApp("BlueTimpla", "Bluetooth + equalizer" to "Bluetooth + equalizer",
+        "https://github.com/sensengutierrez/generic-bluetooth-device-/releases/latest"),
+)
+
+// Branding shown on the apps. TODO: replace with Bench's chosen signature.
+private const val signature = "TanawPC · Gawa ni Bench"
+
 @Composable
 private fun SettingsDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val pickWallpaper = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            Settings.applyWallpaper(uri.toString())
+        }
+    }
+    var suggestion by remember { mutableStateOf("") }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(tr("Mga setting", "Settings")) },
         text = {
-            Column {
-                Text(tr("Wika", "Language"), style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.height(6.dp))
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                SectionLabel(tr("Wika", "Language"))
                 LangOption("Tagalog", L.current == Lang.TL) { L.set(Lang.TL) }
                 LangOption("English", L.current == Lang.EN) { L.set(Lang.EN) }
+
+                SectionLabel(tr("Hitsura", "Appearance"))
+                LangOption(tr("Madilim (dark)", "Dark"), Settings.theme == ThemeMode.DARK) { Settings.applyTheme(ThemeMode.DARK) }
+                LangOption(tr("Maliwanag (light)", "Light"), Settings.theme == ThemeMode.LIGHT) { Settings.applyTheme(ThemeMode.LIGHT) }
+                LangOption(tr("Sunod sa phone", "Follow phone"), Settings.theme == ThemeMode.SYSTEM) { Settings.applyTheme(ThemeMode.SYSTEM) }
+
+                SwitchRow(tr("Auto-rotate", "Auto-rotate"), Settings.autoRotate) { Settings.applyAutoRotate(it) }
+
+                SectionLabel(tr("Transparency", "Transparency"))
+                Slider(
+                    value = Settings.panelAlpha, onValueChange = { Settings.applyPanelAlpha(it) },
+                    valueRange = 0.3f..1f,
+                )
+                Row {
+                    TextButton(onClick = { pickWallpaper.launch(arrayOf("image/*")) }) {
+                        Icon(Icons.Default.Image, null); Spacer(Modifier.width(6.dp))
+                        Text(tr("Palitan ang wallpaper", "Change wallpaper"))
+                    }
+                    if (Settings.wallpaperUri != null) {
+                        TextButton(onClick = { Settings.applyWallpaper(null) }) { Text(tr("Alisin", "Remove")) }
+                    }
+                }
+
+                SectionLabel(tr("I-rate mo kami", "Rate us"))
+                RateRow(Settings.rating) { Settings.applyRating(it) }
+
+                SectionLabel(tr("Suhestiyon", "Suggestion"))
+                OutlinedTextField(
+                    value = suggestion, onValueChange = { suggestion = it },
+                    placeholder = { Text(tr("Isulat ang suhestiyon mo…", "Write your suggestion…")) },
+                    modifier = Modifier.fillMaxWidth(), minLines = 2,
+                )
+                TextButton(
+                    enabled = suggestion.isNotBlank(),
+                    onClick = {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "TanawPC suggestion")
+                            putExtra(Intent.EXTRA_TEXT, suggestion)
+                        }
+                        runCatching { context.startActivity(Intent.createChooser(send, tr("Ipadala", "Send"))) }
+                        suggestion = ""
+                    },
+                ) { Icon(Icons.Default.Send, null); Spacer(Modifier.width(6.dp)); Text(tr("Ipadala", "Send")) }
+
+                SectionLabel(tr("Mga app namin", "Our apps"))
+                ourApps.forEach { app ->
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clickable {
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, app.url.toUri())) }
+                            }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (app.name == "TanawPC") Logo(size = 30.dp) else Icon(Icons.Default.Bluetooth, null, tint = Blue, modifier = Modifier.size(30.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(app.name, style = MaterialTheme.typography.titleSmall)
+                            Text(tr(app.desc.first, app.desc.second), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Icon(Icons.Default.Download, tr("I-download", "Download"), tint = Blue)
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                Text(signature, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(tr("Sara", "Close")) } },
     )
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Spacer(Modifier.height(14.dp))
+    Text(text, style = MaterialTheme.typography.labelLarge, color = Blue)
+    Spacer(Modifier.height(4.dp))
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun RateRow(rating: Int, onRate: (Int) -> Unit) {
+    Row {
+        (1..5).forEach { i ->
+            IconButton(onClick = { onRate(i) }) {
+                Icon(
+                    if (i <= rating) Icons.Default.Star else Icons.Default.StarBorder,
+                    "$i", tint = if (i <= rating) Color(0xFFF5B301) else LocalContentColor.current,
+                )
+            }
+        }
+    }
 }
 
 @Composable
