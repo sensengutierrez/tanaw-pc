@@ -14,14 +14,32 @@ The password is checked by the **PC**, not the relay. The relay only forwards fr
 | relay → viewer | `{"t":"hello","v":"<vid>","host":"online"\|"offline"}` | on connect |
 | relay → viewer | `{"t":"status","host":"online"\|"offline"}` | PC came/went; on `online` the viewer sends `auth` again |
 | viewer → host | `{"t":"auth","pw":"..."}` | relay adds `"v"` |
-| host → viewer | `{"t":"auth_ok","v":..,"info":{"name","monitors","version","control":false,"cam":bool,"mic":bool}}` | `cam`/`mic`: PC has a webcam / microphone the viewer may turn on |
+| host → viewer | `{"t":"auth_ok","v":..,"info":{"name","monitors","version","control":bool,"cam":bool,"mic":bool}}` | `control`: PC accepts remote mouse/keyboard. `cam`/`mic`: PC has a webcam / microphone the viewer may turn on |
 | host → viewer | `{"t":"auth_fail","v":..,"reason"?:"locked"}` | relay then closes with code 4001. 5 wrong tries in 5 min locks |
 | viewer → host | `{"t":"set","w":1280,"q":60,"fps":8,"mon":0,"audio":true,"ar":24000,"ach":2,"mic":false,"cam":false,"camw":640,"camq":50,"camfps":10}` | screen width/quality/fps/monitor + system sound, plus optional PC `mic` and `cam` (with their own size/quality/fps). Both default off. |
 | viewer → host | `{"t":"ack"}` | sent after each video frame is shown (flow control: host keeps ≤2 frames in flight) |
 | host → viewers | `{"t":"note","msg":"..."}` | e.g. screen locked |
 | relay → host | `{"t":"join","v":..}` / `{"t":"leave","v":..}` | viewer connected / left |
 | any → relay | `{"t":"ping"}` → `{"t":"pong"}` | keepalive |
-| viewer → host | `{"t":"input",...}` | reserved for mouse/keyboard control (not implemented yet) |
+| viewer → host | `{"t":"input","a":...}` | remote control; only honoured for an authed viewer while the PC has control enabled (see below) |
+
+## Remote control (`input`)
+
+Sent viewer → host. The PC applies these as real mouse/keyboard input (Win32
+`SendInput`) **only** while the owner leaves control enabled (tray toggle; the
+state is reported as `control` in `auth_ok`) and only from an authenticated
+viewer. `x`/`y` are a 0..1 fraction of the watched monitor; the PC maps them
+back to that monitor's pixels.
+
+| `a` | Fields | Meaning |
+|---|---|---|
+| `move` | `x`,`y` | move the pointer |
+| `click` | `x`,`y`,`b`? | move then click (`b` = `left` default / `right` / `middle`) |
+| `double` | `x`,`y`,`b`? | move then double-click |
+| `down` / `up` | `x`,`y`,`b`? | move then press / release a button (for drags) |
+| `scroll` | `dy`,`dx` | mouse wheel, in WHEEL_DELTA units (±120 per notch) |
+| `text` | `s` | type a Unicode string |
+| `key` | `k`,`mods`?,`down`? | a named key (`enter`,`backspace`,`tab`,`escape`,`space`,`delete`,arrows,`f1`-`f12`) or a single character. `mods` (list of `ctrl`/`alt`/`shift`/`win`) wraps a tap for combos. `down` (bool) presses/releases without auto-release, for held keys. |
 
 ## Binary messages (host → viewers)
 

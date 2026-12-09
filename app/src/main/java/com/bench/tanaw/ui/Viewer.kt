@@ -2,19 +2,26 @@ package com.bench.tanaw.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.bench.tanaw.data.Device
@@ -50,43 +57,95 @@ fun ViewerScreen(
     var quality by remember { mutableStateOf(Quality.Mid) }
     var monitor by remember { mutableStateOf(0) }
     var muted by remember { mutableStateOf(false) }
+    var controlOn by remember { mutableStateOf(false) }
+    var keyboardOn by remember { mutableStateOf(false) }
+
+    // Control only makes sense once the PC says it allows it.
+    if (!client.controlSupported && controlOn) { controlOn = false; keyboardOn = false }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         containerColor = Color.Black,
         bottomBar = {
-            ControlBar(
-                client = client,
-                quality = quality, onQuality = { quality = it; client.setQuality(it) },
-                monitor = monitor, onMonitor = { monitor = it; client.setMonitor(it) },
-                muted = muted, onMute = { muted = !muted; client.setMuted(muted) },
-                onScreenshot = {
-                    val bmp = client.frame
-                    val ok = bmp != null && saveScreenshot(context, bmp)
-                    scope.launch { snackbar.showSnackbar(if (ok) tr("Na-save sa Pictures/TanawPC", "Saved to Pictures/TanawPC") else tr("Walang larawan pa", "No image yet")) }
-                },
-                onInfo = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
-                onExit = onExit,
-            )
+            Column {
+                if (controlOn && keyboardOn) KeyboardPanel(client)
+                ControlBar(
+                    client = client,
+                    quality = quality, onQuality = { quality = it; client.setQuality(it) },
+                    monitor = monitor, onMonitor = { monitor = it; client.setMonitor(it) },
+                    muted = muted, onMute = { muted = !muted; client.setMuted(muted) },
+                    controlOn = controlOn,
+                    onControl = {
+                        controlOn = !controlOn
+                        if (!controlOn) keyboardOn = false
+                    },
+                    keyboardOn = keyboardOn,
+                    onKeyboard = { keyboardOn = !keyboardOn },
+                    onScreenshot = {
+                        val bmp = client.frame
+                        val ok = bmp != null && saveScreenshot(context, bmp)
+                        scope.launch { snackbar.showSnackbar(if (ok) tr("Na-save sa Pictures/TanawPC", "Saved to Pictures/TanawPC") else tr("Walang larawan pa", "No image yet")) }
+                    },
+                    onInfo = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
+                    onExit = onExit,
+                )
+            }
         },
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             val bmp = client.frame
             if (bmp != null) {
                 BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    val fw = client.frameW; val fh = client.frameH
+                    val bw = constraints.maxWidth.toFloat(); val bh = constraints.maxHeight.toFloat()
+                    val scale = if (fw > 0 && fh > 0) min(bw / fw, bh / fh) else 1f
+                    val dispW = fw * scale; val dispH = fh * scale
+                    val offX = (bw - dispW) / 2f; val offY = (bh - dispH) / 2f
+
+                    // Map a touch point on the displayed image to a 0..1 screen coordinate.
+                    fun toNorm(p: Offset): Pair<Float, Float>? {
+                        if (dispW <= 0f || dispH <= 0f) return null
+                        val x = (p.x - offX) / dispW
+                        val y = (p.y - offY) / dispH
+                        if (x < 0f || x > 1f || y < 0f || y > 1f) return null
+                        return x to y
+                    }
+
+                    val controlMod = if (controlOn) {
+                        Modifier
+                            .pointerInput(fw, fh, bw, bh) {
+                                detectTapGestures(
+                                    onTap = { p -> toNorm(p)?.let { client.ctlClick(it.first, it.second) } },
+                                    onDoubleTap = { p -> toNorm(p)?.let { client.ctlDouble(it.first, it.second) } },
+                                    onLongPress = { p -> toNorm(p)?.let { client.ctlClick(it.first, it.second, "right") } },
+                                )
+                            }
+                            .pointerInput(fw, fh, bw, bh) {
+                                // One-finger drag scrolls (mouse wheel), ~18px per notch.
+                                var accY = 0f; var accX = 0f
+                                val step = 18f
+                                detectDragGestures(
+                                    onDragStart = { accY = 0f; accX = 0f },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        accY += amount.y; accX += amount.x
+                                        while (accY >= step) { client.ctlScroll(120); accY -= step }
+                                        while (accY <= -step) { client.ctlScroll(-120); accY += step }
+                                        while (accX >= step) { client.ctlScroll(0, -120); accX -= step }
+                                        while (accX <= -step) { client.ctlScroll(0, 120); accX += step }
+                                    },
+                                )
+                            }
+                    } else Modifier
+
                     Image(
                         bitmap = bmp.asImageBitmap(),
                         contentDescription = tr("Screen ng ", "Screen of ") + device.name,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().then(controlMod),
                         contentScale = ContentScale.Fit,
                     )
                     // Cursor overlay, mapped from frame pixels to the displayed image.
-                    val fw = client.frameW; val fh = client.frameH
                     if (fw > 0 && fh > 0 && client.cursorX >= 0 && client.cursorY >= 0) {
-                        val bw = constraints.maxWidth.toFloat(); val bh = constraints.maxHeight.toFloat()
-                        val scale = min(bw / fw, bh / fh)
-                        val dispW = fw * scale; val dispH = fh * scale
-                        val offX = (bw - dispW) / 2f; val offY = (bh - dispH) / 2f
                         val density = LocalContext.current.resources.displayMetrics.density
                         Box(
                             Modifier
@@ -127,6 +186,18 @@ fun ViewerScreen(
                     }
                 }
             }
+            if (controlOn) {
+                Text(
+                    tr("👆 Remote control ON — tap=click, dalawang-tap=double, pindot-tagal=right, hila=scroll",
+                        "👆 Remote control ON — tap=click, double-tap=double, long-press=right, drag=scroll"),
+                    color = Color(0xFFBFE3FF),
+                    style = MaterialTheme.typography.labelSmall,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(8.dp)
+                        .background(Color(0x99000000), androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
             StatusOverlay(client.state, client.note, device)
         }
     }
@@ -150,12 +221,70 @@ private fun StatusOverlay(state: ConnState, note: String?, device: Device) {
     }
 }
 
+/** On-screen keyboard panel: live typing (with backspace) plus common keys. */
+@Composable
+private fun KeyboardPanel(client: RelayClient) {
+    var text by remember { mutableStateOf("") }
+    var prev by remember { mutableStateOf("") }
+    var suppress by remember { mutableStateOf(false) }
+    Surface(color = Panel) {
+        Column(Modifier.fillMaxWidth().padding(6.dp)) {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { new ->
+                    if (suppress) {
+                        suppress = false
+                    } else {
+                        // Diff against the previous value: send backspaces for removed
+                        // characters and type the newly added ones.
+                        var cp = 0
+                        val max = min(prev.length, new.length)
+                        while (cp < max && prev[cp] == new[cp]) cp++
+                        repeat(prev.length - cp) { client.ctlKey("backspace") }
+                        val added = new.substring(cp)
+                        if (added.isNotEmpty()) client.ctlText(added)
+                    }
+                    prev = new; text = new
+                },
+                singleLine = true,
+                placeholder = { Text(tr("Mag-type dito para sa PC", "Type here for the PC")) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { client.ctlKey("enter") }),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                KeyChip("⏎") { client.ctlKey("enter") }
+                KeyChip("⌫") { client.ctlKey("backspace") }
+                KeyChip("Tab") { client.ctlKey("tab") }
+                KeyChip("Esc") { client.ctlKey("escape") }
+                KeyChip("←") { client.ctlKey("left") }
+                KeyChip("↑") { client.ctlKey("up") }
+                KeyChip("↓") { client.ctlKey("down") }
+                KeyChip("→") { client.ctlKey("right") }
+                KeyChip(tr("Linis", "Clear")) { suppress = true; text = ""; prev = "" }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeyChip(label: String, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, modifier = Modifier.padding(end = 6.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+        Text(label)
+    }
+}
+
 @Composable
 private fun ControlBar(
     client: RelayClient,
     quality: Quality, onQuality: (Quality) -> Unit,
     monitor: Int, onMonitor: (Int) -> Unit,
     muted: Boolean, onMute: () -> Unit,
+    controlOn: Boolean, onControl: () -> Unit,
+    keyboardOn: Boolean, onKeyboard: () -> Unit,
     onScreenshot: () -> Unit,
     onInfo: (String) -> Unit,
     onExit: () -> Unit,
@@ -170,6 +299,26 @@ private fun ControlBar(
             if (client.monitors > 1) MonitorMenu(client.monitors, monitor, onMonitor)
             IconButton(onClick = onMute) {
                 Icon(if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp, tr("Tunog", "Sound"))
+            }
+            // Remote control: shown only when the PC allows it. When on, a keyboard
+            // button appears for typing to the PC.
+            if (client.controlSupported) {
+                IconButton(onClick = onControl) {
+                    Icon(
+                        Icons.Default.TouchApp,
+                        tr("Remote control", "Remote control"),
+                        tint = if (controlOn) Color(0xFF4C8DFF) else LocalContentColor.current,
+                    )
+                }
+                if (controlOn) {
+                    IconButton(onClick = onKeyboard) {
+                        Icon(
+                            Icons.Default.Keyboard,
+                            tr("Keyboard", "Keyboard"),
+                            tint = if (keyboardOn) Color(0xFF4C8DFF) else LocalContentColor.current,
+                        )
+                    }
+                }
             }
             // Camera + mic of the PC. Always shown so they're discoverable; when the
             // PC has no webcam/mic (or Windows blocks it) the button is dimmed and

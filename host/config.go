@@ -17,7 +17,14 @@ type Config struct {
 	HostKey  string `json:"host_key"` // proves to the relay that this PC owns the ID
 	Name     string `json:"name"`     // shown in the viewer
 	Relay    string `json:"relay,omitempty"`
+	// Control lets an authenticated viewer move the mouse and type on this PC.
+	// nil (field absent) means enabled — it is a core feature of the tool and the
+	// viewer still needs the password. The tray menu can switch it off.
+	Control *bool `json:"control,omitempty"`
 }
+
+// ControlEnabled reports whether remote mouse/keyboard control is allowed.
+func (c *Config) ControlEnabled() bool { return c.Control == nil || *c.Control }
 
 func dataDir() string {
 	if d := os.Getenv("TANAW_DATA"); d != "" {

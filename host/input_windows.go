@@ -1,0 +1,267 @@
+//go:build windows
+
+package main
+
+import (
+	"image"
+	"unicode/utf16"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+var (
+	inUser32            = windows.NewLazySystemDLL("user32.dll")
+	pSendInput          = inUser32.NewProc("SendInput")
+	pGetSystemMetricsIn = inUser32.NewProc("GetSystemMetrics")
+	pVkKeyScanW         = inUser32.NewProc("VkKeyScanW")
+)
+
+const (
+	inputMouse    = 0
+	inputKeyboard = 1
+
+	meMove        = 0x0001
+	meLeftDown    = 0x0002
+	meLeftUp      = 0x0004
+	meRightDown   = 0x0008
+	meRightUp     = 0x0010
+	meMiddleDown  = 0x0020
+	meMiddleUp    = 0x0040
+	meWheel       = 0x0800
+	meHWheel      = 0x1000
+	meAbsolute    = 0x8000
+	meVirtualDesk = 0x4000
+
+	keKeyUp   = 0x0002
+	keUnicode = 0x0004
+
+	smXVirtualScreen  = 76
+	smYVirtualScreen  = 77
+	smCXVirtualScreen = 78
+	smCYVirtualScreen = 79
+)
+
+// rawInput mirrors Win32 INPUT. The union payload is [4]uint64 so the struct is
+// 8-byte aligned (the keyboard/mouse structs end in a pointer-sized field) and
+// its total size matches INPUT (40 bytes on amd64) for the SendInput cbSize.
+type rawInput struct {
+	typ  uint32
+	_    uint32
+	data [4]uint64
+}
+
+type mouseInput struct {
+	dx, dy      int32
+	mouseData   uint32
+	dwFlags     uint32
+	time        uint32
+	dwExtraInfo uintptr
+}
+
+type keybdInput struct {
+	wVk         uint16
+	wScan       uint16
+	dwFlags     uint32
+	time        uint32
+	dwExtraInfo uintptr
+}
+
+func sysMetric(i uintptr) int32 {
+	r, _, _ := pGetSystemMetricsIn.Call(i)
+	return int32(r)
+}
+
+func sendInputs(ins []rawInput) {
+	if len(ins) == 0 {
+		return
+	}
+	pSendInput.Call(uintptr(len(ins)), uintptr(unsafe.Pointer(&ins[0])), unsafe.Sizeof(ins[0]))
+}
+
+func mouseEvent(flags uint32, dx, dy int32, data uint32) rawInput {
+	var in rawInput
+	in.typ = inputMouse
+	mi := (*mouseInput)(unsafe.Pointer(&in.data[0]))
+	mi.dx, mi.dy, mi.mouseData, mi.dwFlags = dx, dy, data, flags
+	return in
+}
+
+func keyEventVK(vk uint16, up bool) rawInput {
+	var in rawInput
+	in.typ = inputKeyboard
+	ki := (*keybdInput)(unsafe.Pointer(&in.data[0]))
+	ki.wVk = vk
+	if up {
+		ki.dwFlags = keKeyUp
+	}
+	return in
+}
+
+func keyEventUnicode(u uint16, up bool) rawInput {
+	var in rawInput
+	in.typ = inputKeyboard
+	ki := (*keybdInput)(unsafe.Pointer(&in.data[0]))
+	ki.wScan = u
+	ki.dwFlags = keUnicode
+	if up {
+		ki.dwFlags |= keKeyUp
+	}
+	return in
+}
+
+// absXY maps a screen pixel to the 0..65535 range SendInput wants for an
+// absolute move across the whole virtual desktop (all monitors).
+func absXY(px, py int32) (int32, int32) {
+	vx, vy := sysMetric(smXVirtualScreen), sysMetric(smYVirtualScreen)
+	vw, vh := sysMetric(smCXVirtualScreen), sysMetric(smCYVirtualScreen)
+	if vw < 2 {
+		vw = 2
+	}
+	if vh < 2 {
+		vh = 2
+	}
+	return (px - vx) * 65535 / (vw - 1), (py - vy) * 65535 / (vh - 1)
+}
+
+var modVK = map[string]uint16{"ctrl": 0x11, "control": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B, "meta": 0x5B}
+
+var namedVK = map[string]uint16{
+	"enter": 0x0D, "return": 0x0D, "backspace": 0x08, "back": 0x08, "tab": 0x09,
+	"escape": 0x1B, "esc": 0x1B, "space": 0x20, "delete": 0x2E, "del": 0x2E,
+	"insert": 0x2D, "home": 0x24, "end": 0x23, "pageup": 0x21, "pagedown": 0x22,
+	"left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28,
+	"f1": 0x70, "f2": 0x71, "f3": 0x72, "f4": 0x73, "f5": 0x74, "f6": 0x75,
+	"f7": 0x76, "f8": 0x77, "f9": 0x78, "f10": 0x79, "f11": 0x7A, "f12": 0x7B,
+}
+
+// vkFor resolves a key name to a virtual-key code. Single printable characters
+// go through VkKeyScanW so combos like Ctrl+C work regardless of layout.
+func vkFor(k string) (uint16, bool) {
+	if k == "" {
+		return 0, false
+	}
+	if vk, ok := namedVK[k]; ok {
+		return vk, true
+	}
+	if vk, ok := modVK[k]; ok {
+		return vk, true
+	}
+	r := []rune(k)
+	if len(r) == 1 {
+		res, _, _ := pVkKeyScanW.Call(uintptr(uint16(r[0])))
+		if int16(res) == -1 {
+			return 0, false
+		}
+		return uint16(res) & 0xFF, true
+	}
+	return 0, false
+}
+
+func applyInput(m map[string]any, bounds image.Rectangle) {
+	a, _ := m["a"].(string)
+	fx := func(k string) (float64, bool) { v, ok := m[k].(float64); return v, ok }
+	pt := func() (int32, int32, bool) {
+		x, okx := fx("x")
+		y, oky := fx("y")
+		if !okx || !oky {
+			return 0, 0, false
+		}
+		x = clampF(x, 0, 1)
+		y = clampF(y, 0, 1)
+		px := bounds.Min.X + int(x*float64(bounds.Dx()))
+		py := bounds.Min.Y + int(y*float64(bounds.Dy()))
+		return int32(px), int32(py), true
+	}
+	moveTo := func() {
+		if px, py, ok := pt(); ok {
+			ax, ay := absXY(px, py)
+			sendInputs([]rawInput{mouseEvent(meMove|meAbsolute|meVirtualDesk, ax, ay, 0)})
+		}
+	}
+	switch a {
+	case "move":
+		moveTo()
+	case "down", "up", "click", "double":
+		moveTo()
+		dn, up := meLeftDown, meLeftUp
+		switch s, _ := m["b"].(string); s {
+		case "right":
+			dn, up = meRightDown, meRightUp
+		case "middle":
+			dn, up = meMiddleDown, meMiddleUp
+		}
+		switch a {
+		case "down":
+			sendInputs([]rawInput{mouseEvent(uint32(dn), 0, 0, 0)})
+		case "up":
+			sendInputs([]rawInput{mouseEvent(uint32(up), 0, 0, 0)})
+		case "click":
+			sendInputs([]rawInput{mouseEvent(uint32(dn), 0, 0, 0), mouseEvent(uint32(up), 0, 0, 0)})
+		case "double":
+			e := []rawInput{mouseEvent(uint32(dn), 0, 0, 0), mouseEvent(uint32(up), 0, 0, 0)}
+			sendInputs(append(e, e...))
+		}
+	case "scroll":
+		var ins []rawInput
+		if dy, ok := fx("dy"); ok && dy != 0 {
+			ins = append(ins, mouseEvent(meWheel, 0, 0, uint32(int32(dy))))
+		}
+		if dx, ok := fx("dx"); ok && dx != 0 {
+			ins = append(ins, mouseEvent(meHWheel, 0, 0, uint32(int32(dx))))
+		}
+		sendInputs(ins)
+	case "text":
+		s, _ := m["s"].(string)
+		var ins []rawInput
+		for _, u := range utf16.Encode([]rune(s)) {
+			ins = append(ins, keyEventUnicode(u, false), keyEventUnicode(u, true))
+			if len(ins) >= 200 { // flush in chunks for long text
+				sendInputs(ins)
+				ins = ins[:0]
+			}
+		}
+		sendInputs(ins)
+	case "key":
+		k, _ := m["k"].(string)
+		vk, ok := vkFor(k)
+		if !ok {
+			return
+		}
+		if d, has := m["down"].(bool); has {
+			// Explicit press or release, e.g. holding a modifier.
+			sendInputs([]rawInput{keyEventVK(vk, !d)})
+			return
+		}
+		// Tap: press any modifiers, tap the key, release modifiers in reverse.
+		var mods []uint16
+		if list, ok := m["mods"].([]any); ok {
+			for _, it := range list {
+				if name, ok := it.(string); ok {
+					if mvk, ok := modVK[name]; ok {
+						mods = append(mods, mvk)
+					}
+				}
+			}
+		}
+		var ins []rawInput
+		for _, mvk := range mods {
+			ins = append(ins, keyEventVK(mvk, false))
+		}
+		ins = append(ins, keyEventVK(vk, false), keyEventVK(vk, true))
+		for i := len(mods) - 1; i >= 0; i-- {
+			ins = append(ins, keyEventVK(mods[i], true))
+		}
+		sendInputs(ins)
+	}
+}
+
+func clampF(v, lo, hi float64) float64 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
