@@ -1,17 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="TanawPC logo">
-  <!-- Original TanawPC mark: an eye whose pupil is a screen. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="TanawPC logo">
+  <!-- Original TanawPC mark: a watching eye (tanaw = to watch/see) whose
+       pupil is a live 'play' triangle, with a remote-signal arc. -->
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#3b82f6"/>
-      <stop offset="1" stop-color="#2563eb"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#4C8DFF"/>
+      <stop offset="1" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <radialGradient id="iris" cx="0.40" cy="0.36" r="0.8">
+      <stop offset="0" stop-color="#9AC8FF"/>
+      <stop offset="0.5" stop-color="#2F6BFF"/>
+      <stop offset="1" stop-color="#103591"/>
+    </radialGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F4F9FF"/>
+      <stop offset="1" stop-color="#CFE4FF"/>
     </linearGradient>
   </defs>
-  <rect width="256" height="256" rx="56" fill="url(#g)"/>
-  <!-- eye outline (two arcs) -->
-  <path d="M40 128 Q128 54 216 128 Q128 202 40 128 Z" fill="#ffffff"/>
-  <!-- pupil as a little monitor -->
-  <rect x="92" y="100" width="72" height="50" rx="7" fill="#0f1115"/>
-  <rect x="100" y="108" width="56" height="30" rx="3" fill="#3b82f6"/>
-  <rect x="118" y="150" width="20" height="8" fill="#0f1115"/>
-  <rect x="104" y="158" width="48" height="7" rx="3" fill="#0f1115"/>
+
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+
+  <!-- eye: white almond -->
+  <path d="M74 256 Q256 100 438 256 Q256 412 74 256 Z" fill="url(#screen)"/>
+
+  <!-- iris: watching lens -->
+  <circle cx="256" cy="256" r="100" fill="url(#iris)"/>
+  <!-- pupil as a 'play' mark = live remote view -->
+  <path d="M236 210 L306 256 L236 302 Z" fill="#F4F9FF"/>
+
+  <!-- remote / live signal (top-right) -->
+  <g stroke="#FFFFFF" fill="none" stroke-width="17" stroke-linecap="round">
+    <path d="M374 148 A48 48 0 0 1 422 196"/>
+    <path d="M352 122 A78 78 0 0 1 448 218"/>
+  </g>
+  <circle cx="374" cy="196" r="13.5" fill="#FFFFFF"/>
 </svg>
