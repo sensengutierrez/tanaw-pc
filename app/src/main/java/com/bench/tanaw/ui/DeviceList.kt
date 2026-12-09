@@ -168,6 +168,7 @@ private fun SettingsDialog(onDismiss: () -> Unit) {
                 LangOption(tr("Sunod sa phone", "Follow phone"), Settings.theme == ThemeMode.SYSTEM) { Settings.applyTheme(ThemeMode.SYSTEM) }
 
                 SwitchRow(tr("Auto-rotate", "Auto-rotate"), Settings.autoRotate) { Settings.applyAutoRotate(it) }
+                SwitchRow(tr("Tunog pag-bukas", "Open sound"), Settings.sound) { Settings.applySound(it) }
 
                 SectionLabel(tr("Transparency", "Transparency"))
                 Slider(
