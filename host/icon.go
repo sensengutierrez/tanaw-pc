@@ -36,10 +36,20 @@ func makeIcon(watching bool) []byte {
 			c := bg
 			// eye: intersection of two circles -> almond shape
 			if math.Hypot(fx, fy-14) < 20 && math.Hypot(fx, fy+14) < 20 {
-				c = color.RGBA{255, 255, 255, 255}
-				if math.Hypot(fx, fy) < 4.5 {
-					c = color.RGBA{15, 17, 21, 255}
+				c = white
+				// iris
+				if math.Hypot(fx, fy) < 6.3 {
+					c = brandBlue
+					// pupil as a 'play' triangle pointing right
+					t := (fx + 4) / 7
+					if fx >= -4 && fx <= 3 && math.Abs(fy) <= 4*(1-t) {
+						c = white
+					}
 				}
+			}
+			// remote/live signal dot, top-right
+			if math.Hypot(fx-8, fy+8) < 2.2 {
+				c = white
 			}
 			img.SetRGBA(x, y, c)
 		}
