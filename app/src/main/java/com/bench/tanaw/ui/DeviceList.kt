@@ -42,14 +42,16 @@ fun DeviceListScreen(
         if (contents != null) {
             val parsed = parseConnect(contents)
             if (parsed != null) onAdd(Device(parsed.first, parsed.second, "PC ${parsed.first}"))
-            else scanError = "Hindi TanawPC QR ang na-scan."
+            else scanError = tr("Hindi TanawPC QR ang na-scan.", "That is not a TanawPC QR code.")
         }
     }
     fun scan() = scanner.launch(
         ScanOptions().setOrientationLocked(false).setBeepEnabled(false)
-            .setPrompt("I-scan ang QR code sa tray ng PC")
+            .setCaptureActivity(ScanActivity::class.java)
+            .setPrompt(tr("I-scan ang QR code sa tray ng PC", "Scan the QR code in the PC's tray"))
             .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
     )
+    var showSettings by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -62,6 +64,11 @@ fun DeviceListScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Panel),
+                actions = {
+                    IconButton(onClick = { showSettings = true }) {
+                        Icon(Icons.Default.Settings, tr("Mga setting", "Settings"))
+                    }
+                },
             )
         },
         floatingActionButton = {
@@ -69,7 +76,7 @@ fun DeviceListScreen(
                 ExtendedFloatingActionButton(
                     onClick = { scan() },
                     icon = { Icon(Icons.Default.QrCodeScanner, null) },
-                    text = { Text("I-scan ang QR") },
+                    text = { Text(tr("I-scan ang QR", "Scan QR")) },
                     containerColor = Blue,
                 )
             }
@@ -88,7 +95,7 @@ fun DeviceListScreen(
                     }
                     item {
                         TextButton(onClick = { showAdd = true }, modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text("Magdagdag nang manu-mano")
+                            Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text(tr("Magdagdag nang manu-mano", "Add manually"))
                         }
                     }
                 }
@@ -96,6 +103,7 @@ fun DeviceListScreen(
         }
     }
 
+    if (showSettings) SettingsDialog(onDismiss = { showSettings = false })
     if (showAdd) AddDeviceDialog(onDismiss = { showAdd = false }, onAdd = { onAdd(it); showAdd = false })
     editing?.let { d ->
         RenameDialog(d, onDismiss = { editing = null }, onRename = { name -> onRename(d.id, name); editing = null })
@@ -103,9 +111,38 @@ fun DeviceListScreen(
     scanError?.let { msg ->
         AlertDialog(
             onDismissRequest = { scanError = null },
-            confirmButton = { TextButton(onClick = { scanError = null }) { Text("Ok") } },
+            confirmButton = { TextButton(onClick = { scanError = null }) { Text(tr("Ok", "OK")) } },
             text = { Text(msg) },
         )
+    }
+}
+
+@Composable
+private fun SettingsDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("Mga setting", "Settings")) },
+        text = {
+            Column {
+                Text(tr("Wika", "Language"), style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(6.dp))
+                LangOption("Tagalog", L.current == Lang.TL) { L.set(Lang.TL) }
+                LangOption("English", L.current == Lang.EN) { L.set(Lang.EN) }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(tr("Sara", "Close")) } },
+    )
+}
+
+@Composable
+private fun LangOption(label: String, selected: Boolean, onSelect: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onSelect() }.padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onSelect)
+        Spacer(Modifier.width(8.dp))
+        Text(label)
     }
 }
 
@@ -118,8 +155,8 @@ private fun UpdateBanner(rel: Updater.Release, onUpdate: (Updater.Release) -> Un
         ) {
             Icon(Icons.Default.Download, null)
             Spacer(Modifier.width(10.dp))
-            Text("May bagong bersyon (${rel.tag})", modifier = Modifier.weight(1f))
-            TextButton(onClick = { onUpdate(rel) }) { Text("I-update", color = androidx.compose.ui.graphics.Color.White) }
+            Text(tr("May bagong bersyon", "New version available") + " (${rel.tag})", modifier = Modifier.weight(1f))
+            TextButton(onClick = { onUpdate(rel) }) { Text(tr("I-update", "Update"), color = androidx.compose.ui.graphics.Color.White) }
         }
     }
 }
@@ -133,18 +170,18 @@ private fun EmptyState(onScan: () -> Unit, onManual: () -> Unit) {
     ) {
         Logo(size = 72.dp)
         Spacer(Modifier.height(20.dp))
-        Text("Wala ka pang PC", style = MaterialTheme.typography.titleLarge)
+        Text(tr("Wala ka pang PC", "No PC yet"), style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.height(8.dp))
         Text(
-            "I-scan ang QR code sa tray ng TanawPC sa PC mo, o ilagay nang manu-mano ang PC ID at password.",
+            tr("I-scan ang QR code sa tray ng TanawPC sa PC mo, o ilagay nang manu-mano ang PC ID at password.", "Scan the QR code in the TanawPC tray on your PC, or enter the PC ID and password manually."),
             textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(24.dp))
         Button(onClick = onScan, colors = ButtonDefaults.buttonColors(containerColor = Blue)) {
-            Icon(Icons.Default.QrCodeScanner, null); Spacer(Modifier.width(8.dp)); Text("I-scan ang QR")
+            Icon(Icons.Default.QrCodeScanner, null); Spacer(Modifier.width(8.dp)); Text(tr("I-scan ang QR", "Scan QR"))
         }
         Spacer(Modifier.height(8.dp))
-        TextButton(onClick = onManual) { Text("Magdagdag nang manu-mano") }
+        TextButton(onClick = onManual) { Text(tr("Magdagdag nang manu-mano", "Add manually")) }
     }
 }
 
@@ -163,10 +200,10 @@ private fun DeviceCard(device: Device, onConnect: () -> Unit, onEdit: () -> Unit
                 Text(device.prettyId(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Mga option") }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, tr("Mga option", "Options")) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Palitan ang pangalan") }, onClick = { menu = false; onEdit() })
-                    DropdownMenuItem(text = { Text("Tanggalin") }, onClick = { menu = false; onDelete() })
+                    DropdownMenuItem(text = { Text(tr("Palitan ang pangalan", "Rename")) }, onClick = { menu = false; onEdit() })
+                    DropdownMenuItem(text = { Text(tr("Tanggalin", "Remove")) }, onClick = { menu = false; onDelete() })
                 }
             }
         }
@@ -181,26 +218,26 @@ private fun AddDeviceDialog(onDismiss: () -> Unit, onAdd: (Device) -> Unit) {
     val idDigits = id.filter { it.isDigit() }.take(9)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Magdagdag ng PC") },
+        title = { Text(tr("Magdagdag ng PC", "Add a PC")) },
         text = {
             Column {
                 OutlinedTextField(
-                    value = idDigits, onValueChange = { id = it }, label = { Text("PC ID (9 numero)") },
+                    value = idDigits, onValueChange = { id = it }, label = { Text(tr("PC ID (9 numero)", "PC ID (9 digits)")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true,
                 )
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = pw, onValueChange = { pw = it }, label = { Text("Password") }, singleLine = true)
+                OutlinedTextField(value = pw, onValueChange = { pw = it }, label = { Text(tr("Password", "Password")) }, singleLine = true)
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Pangalan (opsyonal)") }, singleLine = true)
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(tr("Pangalan (opsyonal)", "Name (optional)")) }, singleLine = true)
             }
         },
         confirmButton = {
             TextButton(
                 enabled = idDigits.length == 9 && pw.isNotEmpty(),
                 onClick = { onAdd(Device(idDigits, pw, name.ifBlank { "PC $idDigits" })) },
-            ) { Text("Idagdag") }
+            ) { Text(tr("Idagdag", "Add")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Kanselahin") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Kanselahin", "Cancel")) } },
     )
 }
 
@@ -209,9 +246,9 @@ private fun RenameDialog(device: Device, onDismiss: () -> Unit, onRename: (Strin
     var name by remember { mutableStateOf(device.name) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Palitan ang pangalan") },
+        title = { Text(tr("Palitan ang pangalan", "Rename")) },
         text = { OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true) },
-        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onRename(name) }) { Text("I-save") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Kanselahin") } },
+        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onRename(name) }) { Text(tr("I-save", "Save")) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Kanselahin", "Cancel")) } },
     )
 }
