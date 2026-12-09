@@ -67,6 +67,15 @@ func monitorCount(fake bool) int {
 	return n
 }
 
+// controlBounds returns the screen-pixel rectangle of the monitor the viewer is
+// watching, so normalized input coordinates can be mapped back to real pixels.
+func controlBounds(mon int) image.Rectangle {
+	if mon < 0 || mon >= screenshot.NumActiveDisplays() {
+		mon = 0
+	}
+	return screenshot.GetDisplayBounds(mon)
+}
+
 // Grab returns an encoded frame, or nil if the screen did not change since the last one.
 func (c *Capturer) Grab(s StreamSettings, force bool) ([]byte, error) {
 	var src *image.RGBA

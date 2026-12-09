@@ -75,6 +75,20 @@ func (h *Host) SetPassword(pw string) error {
 	return saveConfig(h.cfg)
 }
 
+// SetControl turns remote mouse/keyboard control on or off and saves it.
+func (h *Host) SetControl(on bool) error {
+	h.cfgMu.Lock()
+	defer h.cfgMu.Unlock()
+	h.cfg.Control = &on
+	return saveConfig(h.cfg)
+}
+
+func (h *Host) controlEnabled() bool {
+	h.cfgMu.Lock()
+	defer h.cfgMu.Unlock()
+	return h.cfg.ControlEnabled()
+}
+
 func (h *Host) status(s Status) {
 	if h.onStatus != nil {
 		h.onStatus(s)
@@ -291,7 +305,18 @@ func (h *Host) handle(ctx context.Context, conn *websocket.Conn, m map[string]an
 		h.mu.Unlock()
 		h.poke()
 	case "input":
-		// Reserved for remote mouse/keyboard control (not enabled yet).
+		// Remote mouse/keyboard control, only for an authed viewer and only
+		// while the owner has left control enabled.
+		if h.fake || !h.controlEnabled() {
+			return
+		}
+		h.mu.Lock()
+		authed := h.viewers[v]
+		mon := h.settings.Monitor
+		h.mu.Unlock()
+		if authed {
+			applyInput(m, controlBounds(mon))
+		}
 	}
 }
 
@@ -349,7 +374,7 @@ func (h *Host) auth(ctx context.Context, conn *websocket.Conn, v, pw string) {
 	_ = writeJSON(ctx, conn, map[string]any{
 		"t": "auth_ok", "v": v,
 		"info": map[string]any{
-			"name": cfg.Name, "monitors": monitorCount(h.fake), "version": version, "control": false,
+			"name": cfg.Name, "monitors": monitorCount(h.fake), "version": version, "control": h.controlEnabled(),
 			"cam": h.fake || cameraAvailable(), "mic": h.fake || micAvailable(),
 		},
 	})

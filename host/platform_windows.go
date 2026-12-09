@@ -209,6 +209,7 @@ func runTray(ctx context.Context, app *App) {
 		showQR := systray.AddMenuItem("Ipakita ang QR code (i-scan sa phone)", "")
 		openViewer := systray.AddMenuItem("Buksan ang viewer sa browser", "")
 		checkUpd := systray.AddMenuItem("Mag-check ng update", "")
+		controlItem := systray.AddMenuItemCheckbox("Payagan ang remote control (mouse/keyboard)", "Puwedeng kontrolin ng naka-connect na phone ang mouse at keyboard ng PC na ito", app.host.controlEnabled())
 		autoItem := systray.AddMenuItemCheckbox("Kusang magbukas pag nag-login", "", autostartEnabled())
 		openLogs := systray.AddMenuItem("Buksan ang folder ng log", "")
 		systray.AddSeparator()
@@ -299,6 +300,17 @@ func runTray(ctx context.Context, app *App) {
 							app.applyUpdate(path, tag)
 						}
 					}()
+				case <-controlItem.ClickedCh:
+					on := !controlItem.Checked()
+					if err := app.host.SetControl(on); err != nil {
+						logf("control toggle: %v", err)
+						continue
+					}
+					if on {
+						controlItem.Check()
+					} else {
+						controlItem.Uncheck()
+					}
 				case <-autoItem.ClickedCh:
 					on := !autoItem.Checked()
 					if err := setAutostart(on); err != nil {

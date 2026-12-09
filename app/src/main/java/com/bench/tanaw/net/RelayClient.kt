@@ -108,6 +108,32 @@ class RelayClient(
         sendSettings()
     }
 
+    // Remote control (only honoured by the PC while it has control enabled and we
+    // are authenticated). Coordinates are a 0..1 fraction of the watched monitor.
+    private fun control(obj: JSONObject) {
+        if (authed) send(obj.put("t", "input"))
+    }
+
+    fun ctlMove(x: Float, y: Float) =
+        control(JSONObject().put("a", "move").put("x", x.toDouble()).put("y", y.toDouble()))
+
+    fun ctlClick(x: Float, y: Float, button: String = "left") =
+        control(JSONObject().put("a", "click").put("x", x.toDouble()).put("y", y.toDouble()).put("b", button))
+
+    fun ctlDouble(x: Float, y: Float) =
+        control(JSONObject().put("a", "double").put("x", x.toDouble()).put("y", y.toDouble()))
+
+    fun ctlScroll(dy: Int, dx: Int = 0) =
+        control(JSONObject().put("a", "scroll").put("dy", dy).put("dx", dx))
+
+    fun ctlText(s: String) = control(JSONObject().put("a", "text").put("s", s))
+
+    fun ctlKey(k: String, mods: List<String> = emptyList()) {
+        val o = JSONObject().put("a", "key").put("k", k)
+        if (mods.isNotEmpty()) o.put("mods", org.json.JSONArray(mods))
+        control(o)
+    }
+
     private fun connect() {
         if (closed) return
         state = ConnState.Connecting
