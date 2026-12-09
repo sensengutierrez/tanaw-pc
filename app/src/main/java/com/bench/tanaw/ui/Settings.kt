@@ -24,6 +24,9 @@ object Settings {
         private set
     var rating by mutableStateOf(0)
         private set
+    /** Play a short chime when the app opens. */
+    var sound by mutableStateOf(true)
+        private set
 
     private var prefs: android.content.SharedPreferences? = null
 
@@ -40,6 +43,7 @@ object Settings {
         panelAlpha = p.getFloat("panel_alpha", 1f).coerceIn(0.3f, 1f)
         wallpaperUri = p.getString("wallpaper", null)
         rating = p.getInt("rating", 0)
+        sound = p.getBoolean("sound", true)
     }
 
     fun applyTheme(m: ThemeMode) { theme = m; prefs?.edit()?.putString("theme", m.name)?.apply() }
@@ -49,4 +53,5 @@ object Settings {
     }
     fun applyWallpaper(uri: String?) { wallpaperUri = uri; prefs?.edit()?.putString("wallpaper", uri)?.apply() }
     fun applyRating(r: Int) { rating = r.coerceIn(0, 5); prefs?.edit()?.putInt("rating", rating)?.apply() }
+    fun applySound(on: Boolean) { sound = on; prefs?.edit()?.putBoolean("sound", on)?.apply() }
 }

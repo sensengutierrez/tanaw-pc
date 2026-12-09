@@ -15,11 +15,14 @@ import com.bench.tanaw.data.DeviceStore
 import com.bench.tanaw.data.parseConnect
 import android.content.pm.ActivityInfo
 import androidx.compose.runtime.LaunchedEffect
+import com.bench.tanaw.ui.Chime
 import com.bench.tanaw.ui.DeviceListScreen
 import com.bench.tanaw.ui.L
 import com.bench.tanaw.ui.Settings
+import com.bench.tanaw.ui.SplashOverlay
 import com.bench.tanaw.ui.TanawTheme
 import com.bench.tanaw.ui.ViewerScreen
+import kotlinx.coroutines.delay
 import com.bench.tanaw.update.Updater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -49,6 +52,14 @@ class MainActivity : ComponentActivity() {
                 var devices by remember { mutableStateOf(store.all()) }
                 var active by remember { mutableStateOf<Device?>(null) }
                 var update by remember { mutableStateOf<Updater.Release?>(null) }
+
+                // Brief open animation + optional chime, once per launch.
+                var showSplash by remember { mutableStateOf(true) }
+                LaunchedEffect(Unit) {
+                    if (Settings.sound) Chime.play()
+                    delay(950)
+                    showSplash = false
+                }
 
                 // A connect link from an intent (shared QR / tanaw:// link).
                 remember {
@@ -86,6 +97,7 @@ class MainActivity : ComponentActivity() {
                         onLearnName = { name -> if (name.isNotBlank()) store.rename(current.id, name) },
                     )
                 }
+                if (showSplash) SplashOverlay()
             }
         }
     }

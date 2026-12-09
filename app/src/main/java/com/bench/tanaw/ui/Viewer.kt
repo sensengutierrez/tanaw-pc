@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -74,31 +75,6 @@ fun ViewerScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         containerColor = Color.Black,
-        bottomBar = {
-            Column {
-                if (controlOn && keyboardOn) KeyboardPanel(client)
-                ControlBar(
-                    client = client,
-                    quality = quality, onQuality = { quality = it; client.setQuality(it) },
-                    monitor = monitor, onMonitor = { monitor = it; client.setMonitor(it) },
-                    muted = muted, onMute = { muted = !muted; client.setMuted(muted) },
-                    controlOn = controlOn,
-                    onControl = {
-                        controlOn = !controlOn
-                        if (!controlOn) keyboardOn = false
-                    },
-                    keyboardOn = keyboardOn,
-                    onKeyboard = { keyboardOn = !keyboardOn },
-                    onScreenshot = {
-                        val bmp = client.frame
-                        val ok = bmp != null && saveScreenshot(context, bmp)
-                        scope.launch { snackbar.showSnackbar(if (ok) tr("Na-save sa Pictures/TanawPC", "Saved to Pictures/TanawPC") else tr("Walang larawan pa", "No image yet")) }
-                    },
-                    onInfo = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
-                    onExit = onExit,
-                )
-            }
-        },
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             val bmp = client.frame
@@ -207,6 +183,40 @@ fun ViewerScreen(
                 )
             }
             StatusOverlay(client.state, client.note, device, hasFrame = bmp != null)
+
+            // Speed readout, tucked at the bottom-left out of the way.
+            if (client.state == ConnState.Streaming) {
+                Text(
+                    "${"%.0f".format(client.fps)} fps · ${client.kbps} KB/s",
+                    color = Color(0xFFCBD2DE), style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+                        .background(Color(0x99000000), androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+
+            // On-screen keyboard, as a bottom overlay while control + keyboard are on.
+            if (controlOn && keyboardOn) {
+                Box(Modifier.align(Alignment.BottomCenter).imePadding()) { KeyboardPanel(client) }
+            }
+
+            // Auto-hiding side menu bar holding every viewer control.
+            SideMenuBar(
+                client = client,
+                quality = quality, onQuality = { quality = it; client.setQuality(it) },
+                monitor = monitor, onMonitor = { monitor = it; client.setMonitor(it) },
+                muted = muted, onMute = { muted = !muted; client.setMuted(muted) },
+                controlOn = controlOn,
+                onControl = { controlOn = !controlOn; if (!controlOn) keyboardOn = false },
+                keyboardOn = keyboardOn, onKeyboard = { keyboardOn = !keyboardOn },
+                onScreenshot = {
+                    val b = client.frame
+                    val ok = b != null && saveScreenshot(context, b)
+                    scope.launch { snackbar.showSnackbar(if (ok) tr("Na-save sa Pictures/TanawPC", "Saved to Pictures/TanawPC") else tr("Walang larawan pa", "No image yet")) }
+                },
+                onInfo = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
+                onExit = onExit,
+            )
         }
     }
 }
@@ -312,8 +322,13 @@ private fun KeyChip(label: String, onClick: () -> Unit) {
     }
 }
 
+/**
+ * Auto-hiding vertical control bar on the right edge. It collapses to a thin
+ * handle after a few idle seconds (or when tapped shut) and re-opens on tap, so
+ * it stays out of the way of the screen — like a floating side toolbar.
+ */
 @Composable
-private fun ControlBar(
+private fun BoxScope.SideMenuBar(
     client: RelayClient,
     quality: Quality, onQuality: (Quality) -> Unit,
     monitor: Int, onMonitor: (Int) -> Unit,
@@ -324,109 +339,103 @@ private fun ControlBar(
     onInfo: (String) -> Unit,
     onExit: () -> Unit,
 ) {
-    Surface(color = Panel) {
-        Row(
-            Modifier.fillMaxWidth().navigationBarsPadding().horizontalScroll(rememberScrollState()).padding(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    var open by remember { mutableStateOf(true) }
+    var held by remember { mutableStateOf(false) } // a dropdown is open: don't auto-hide
+    var poke by remember { mutableStateOf(0) }      // bump to restart the idle timer
+    LaunchedEffect(open, held, poke) {
+        if (open && !held) { kotlinx.coroutines.delay(4500); open = false }
+    }
+    val tap: (() -> Unit) -> Unit = { action -> poke++; action() }
+    val edgeShape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)
+
+    if (!open) {
+        Surface(
+            color = Panel, shape = edgeShape,
+            modifier = Modifier.align(Alignment.CenterEnd),
         ) {
-            IconButton(onClick = onExit) { Icon(Icons.Default.Close, tr("Umalis", "Leave")) }
-            QualityMenu(quality, onQuality)
-            if (client.monitors > 1) MonitorMenu(client.monitors, monitor, onMonitor)
-            IconButton(onClick = onMute) {
+            IconButton(onClick = { open = true }) {
+                Icon(Icons.Default.ChevronLeft, tr("Buksan ang menu", "Open menu"))
+            }
+        }
+        return
+    }
+    Surface(
+        color = Panel, shape = edgeShape,
+        modifier = Modifier.align(Alignment.CenterEnd).padding(vertical = 10.dp),
+    ) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 2.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            IconButton(onClick = { open = false }) { Icon(Icons.Default.ChevronRight, tr("Itago", "Hide")) }
+            IconButton(onClick = { tap(onExit) }) { Icon(Icons.Default.Close, tr("Umalis", "Leave")) }
+            QualityMenuV(quality, onQuality) { h -> held = h; poke++ }
+            if (client.monitors > 1) MonitorMenuV(client.monitors, monitor, onMonitor) { h -> held = h; poke++ }
+            IconButton(onClick = { tap(onMute) }) {
                 Icon(if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp, tr("Tunog", "Sound"))
             }
-            // Remote control: shown only when the PC allows it. When on, a keyboard
-            // button appears for typing to the PC.
             if (client.controlSupported) {
-                IconButton(onClick = onControl) {
-                    Icon(
-                        Icons.Default.TouchApp,
-                        tr("Remote control", "Remote control"),
-                        tint = if (controlOn) Color(0xFF4C8DFF) else LocalContentColor.current,
-                    )
+                IconButton(onClick = { tap(onControl) }) {
+                    Icon(Icons.Default.TouchApp, tr("Remote control", "Remote control"),
+                        tint = if (controlOn) Color(0xFF4C8DFF) else LocalContentColor.current)
                 }
                 if (controlOn) {
-                    IconButton(onClick = onKeyboard) {
-                        Icon(
-                            Icons.Default.Keyboard,
-                            tr("Keyboard", "Keyboard"),
-                            tint = if (keyboardOn) Color(0xFF4C8DFF) else LocalContentColor.current,
-                        )
+                    IconButton(onClick = { tap(onKeyboard) }) {
+                        Icon(Icons.Default.Keyboard, tr("Keyboard", "Keyboard"),
+                            tint = if (keyboardOn) Color(0xFF4C8DFF) else LocalContentColor.current)
                     }
                 }
             }
-            // Camera + mic of the PC. Always shown so they're discoverable; when the
-            // PC has no webcam/mic (or Windows blocks it) the button is dimmed and
-            // tapping explains why, instead of silently hiding.
             val camOff = tr(
                 "Walang webcam ang PC na ito, o naka-off ang camera sa privacy settings ng Windows.",
                 "This PC has no webcam, or camera access is off in Windows privacy settings.",
             )
-            IconButton(onClick = { if (client.camAvailable) client.enableCam(!client.camOn) else onInfo(camOff) }) {
-                Icon(
-                    if (client.camOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                    tr("Camera ng PC", "PC camera"),
+            IconButton(onClick = { tap { if (client.camAvailable) client.enableCam(!client.camOn) else onInfo(camOff) } }) {
+                Icon(if (client.camOn) Icons.Default.Videocam else Icons.Default.VideocamOff, tr("Camera ng PC", "PC camera"),
                     tint = when {
                         !client.camAvailable -> Color(0x55FFFFFF)
                         client.camOn -> Color(0xFFEF4444)
                         else -> LocalContentColor.current
-                    },
-                )
+                    })
             }
             val micOff = tr(
                 "Walang mic ang PC na ito, o naka-off ang mic sa privacy settings ng Windows.",
                 "This PC has no microphone, or mic access is off in Windows privacy settings.",
             )
-            IconButton(onClick = { if (client.micAvailable) client.enableMic(!client.micOn) else onInfo(micOff) }) {
-                Icon(
-                    if (client.micOn) Icons.Default.Mic else Icons.Default.MicOff,
-                    tr("Mic ng PC", "PC microphone"),
+            IconButton(onClick = { tap { if (client.micAvailable) client.enableMic(!client.micOn) else onInfo(micOff) } }) {
+                Icon(if (client.micOn) Icons.Default.Mic else Icons.Default.MicOff, tr("Mic ng PC", "PC microphone"),
                     tint = when {
                         !client.micAvailable -> Color(0x55FFFFFF)
                         client.micOn -> Color(0xFFEF4444)
                         else -> LocalContentColor.current
-                    },
-                )
+                    })
             }
-            IconButton(onClick = onScreenshot) { Icon(Icons.Default.PhotoCamera, tr("Screenshot", "Screenshot")) }
-            Spacer(Modifier.weight(1f))
-            if (client.state == ConnState.Streaming) {
-                Text(
-                    "${"%.0f".format(client.fps)} fps · ${client.kbps} KB/s",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(end = 10.dp),
-                )
-            }
+            IconButton(onClick = { tap(onScreenshot) }) { Icon(Icons.Default.PhotoCamera, tr("Screenshot", "Screenshot")) }
         }
     }
 }
 
 @Composable
-private fun QualityMenu(quality: Quality, onQuality: (Quality) -> Unit) {
+private fun QualityMenuV(quality: Quality, onQuality: (Quality) -> Unit, onHold: (Boolean) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { open = true }) {
-            Icon(Icons.Default.Tune, null); Spacer(Modifier.width(4.dp)); Text(quality.locLabel().substringBefore(" ("))
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        IconButton(onClick = { open = true; onHold(true) }) { Icon(Icons.Default.Tune, quality.locLabel()) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false; onHold(false) }) {
             Quality.entries.forEach { q ->
-                DropdownMenuItem(text = { Text(q.locLabel()) }, onClick = { open = false; onQuality(q) })
+                DropdownMenuItem(text = { Text(q.locLabel()) }, onClick = { open = false; onHold(false); onQuality(q) })
             }
         }
     }
 }
 
 @Composable
-private fun MonitorMenu(count: Int, monitor: Int, onMonitor: (Int) -> Unit) {
+private fun MonitorMenuV(count: Int, monitor: Int, onMonitor: (Int) -> Unit, onHold: (Boolean) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { open = true }) {
-            Icon(Icons.Default.Monitor, null); Spacer(Modifier.width(4.dp)); Text("Mon ${monitor + 1}")
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        IconButton(onClick = { open = true; onHold(true) }) { Icon(Icons.Default.Monitor, "Monitor ${monitor + 1}") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false; onHold(false) }) {
             (0 until count).forEach { i ->
-                DropdownMenuItem(text = { Text("Monitor ${i + 1}") }, onClick = { open = false; onMonitor(i) })
+                DropdownMenuItem(text = { Text("Monitor ${i + 1}") }, onClick = { open = false; onHold(false); onMonitor(i) })
             }
         }
     }
