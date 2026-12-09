@@ -63,8 +63,9 @@ fun ViewerScreen(
                 onScreenshot = {
                     val bmp = client.frame
                     val ok = bmp != null && saveScreenshot(context, bmp)
-                    scope.launch { snackbar.showSnackbar(if (ok) "Na-save sa Pictures/TanawPC" else "Walang larawan pa") }
+                    scope.launch { snackbar.showSnackbar(if (ok) tr("Na-save sa Pictures/TanawPC", "Saved to Pictures/TanawPC") else tr("Walang larawan pa", "No image yet")) }
                 },
+                onInfo = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
                 onExit = onExit,
             )
         },
@@ -75,7 +76,7 @@ fun ViewerScreen(
                 BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Image(
                         bitmap = bmp.asImageBitmap(),
-                        contentDescription = "Screen ng ${device.name}",
+                        contentDescription = tr("Screen ng ", "Screen of ") + device.name,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Fit,
                     )
@@ -113,12 +114,12 @@ fun ViewerScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Image(
                             bitmap = cam.asImageBitmap(),
-                            contentDescription = "Camera ng ${device.name}",
+                            contentDescription = tr("Camera ng ", "Camera of ") + device.name,
                             modifier = Modifier.fillMaxWidth(),
                             contentScale = ContentScale.FillWidth,
                         )
                         Text(
-                            "📷 Camera ng PC",
+                            tr("📷 Camera ng PC", "📷 PC camera"),
                             color = Color.White,
                             style = MaterialTheme.typography.labelSmall,
                             modifier = Modifier.padding(top = 2.dp),
@@ -134,13 +135,13 @@ fun ViewerScreen(
 @Composable
 private fun StatusOverlay(state: ConnState, note: String?, device: Device) {
     val text = when (state) {
-        ConnState.Connecting -> "Kumokonekta…"
-        ConnState.HostOffline -> "Offline ang PC. Hihintayin itong mag-online…\n(Naka-on at naka-login ba ang PC?)"
-        ConnState.Authenticating -> "Sinusuri ang password…"
-        ConnState.WrongPassword -> "Mali ang password para sa ${device.name}."
-        ConnState.Locked -> "Masyadong maraming maling subok. Maghintay ng ilang minuto."
+        ConnState.Connecting -> tr("Kumokonekta…", "Connecting…")
+        ConnState.HostOffline -> tr("Offline ang PC. Hihintayin itong mag-online…\n(Naka-on at naka-login ba ang PC?)", "The PC is offline. Waiting for it to come online…\n(Is the PC on and logged in?)")
+        ConnState.Authenticating -> tr("Sinusuri ang password…", "Checking password…")
+        ConnState.WrongPassword -> tr("Mali ang password para sa ", "Wrong password for ") + device.name + "."
+        ConnState.Locked -> tr("Masyadong maraming maling subok. Maghintay ng ilang minuto.", "Too many wrong attempts. Wait a few minutes.")
         ConnState.Streaming -> note
-        ConnState.Error -> "May problema sa koneksyon."
+        ConnState.Error -> tr("May problema sa koneksyon.", "There is a connection problem.")
     }
     if (text != null) {
         Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
@@ -156,6 +157,7 @@ private fun ControlBar(
     monitor: Int, onMonitor: (Int) -> Unit,
     muted: Boolean, onMute: () -> Unit,
     onScreenshot: () -> Unit,
+    onInfo: (String) -> Unit,
     onExit: () -> Unit,
 ) {
     Surface(color = Panel) {
@@ -163,31 +165,46 @@ private fun ControlBar(
             Modifier.fillMaxWidth().navigationBarsPadding().horizontalScroll(rememberScrollState()).padding(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onExit) { Icon(Icons.Default.Close, "Umalis") }
+            IconButton(onClick = onExit) { Icon(Icons.Default.Close, tr("Umalis", "Leave")) }
             QualityMenu(quality, onQuality)
             if (client.monitors > 1) MonitorMenu(client.monitors, monitor, onMonitor)
             IconButton(onClick = onMute) {
-                Icon(if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp, "Tunog")
+                Icon(if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp, tr("Tunog", "Sound"))
             }
-            if (client.camAvailable) {
-                IconButton(onClick = { client.enableCam(!client.camOn) }) {
-                    Icon(
-                        if (client.camOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                        "Camera ng PC",
-                        tint = if (client.camOn) Color(0xFFEF4444) else LocalContentColor.current,
-                    )
-                }
+            // Camera + mic of the PC. Always shown so they're discoverable; when the
+            // PC has no webcam/mic (or Windows blocks it) the button is dimmed and
+            // tapping explains why, instead of silently hiding.
+            val camOff = tr(
+                "Walang webcam ang PC na ito, o naka-off ang camera sa privacy settings ng Windows.",
+                "This PC has no webcam, or camera access is off in Windows privacy settings.",
+            )
+            IconButton(onClick = { if (client.camAvailable) client.enableCam(!client.camOn) else onInfo(camOff) }) {
+                Icon(
+                    if (client.camOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                    tr("Camera ng PC", "PC camera"),
+                    tint = when {
+                        !client.camAvailable -> Color(0x55FFFFFF)
+                        client.camOn -> Color(0xFFEF4444)
+                        else -> LocalContentColor.current
+                    },
+                )
             }
-            if (client.micAvailable) {
-                IconButton(onClick = { client.enableMic(!client.micOn) }) {
-                    Icon(
-                        if (client.micOn) Icons.Default.Mic else Icons.Default.MicOff,
-                        "Mic ng PC",
-                        tint = if (client.micOn) Color(0xFFEF4444) else LocalContentColor.current,
-                    )
-                }
+            val micOff = tr(
+                "Walang mic ang PC na ito, o naka-off ang mic sa privacy settings ng Windows.",
+                "This PC has no microphone, or mic access is off in Windows privacy settings.",
+            )
+            IconButton(onClick = { if (client.micAvailable) client.enableMic(!client.micOn) else onInfo(micOff) }) {
+                Icon(
+                    if (client.micOn) Icons.Default.Mic else Icons.Default.MicOff,
+                    tr("Mic ng PC", "PC microphone"),
+                    tint = when {
+                        !client.micAvailable -> Color(0x55FFFFFF)
+                        client.micOn -> Color(0xFFEF4444)
+                        else -> LocalContentColor.current
+                    },
+                )
             }
-            IconButton(onClick = onScreenshot) { Icon(Icons.Default.PhotoCamera, "Screenshot") }
+            IconButton(onClick = onScreenshot) { Icon(Icons.Default.PhotoCamera, tr("Screenshot", "Screenshot")) }
             Spacer(Modifier.weight(1f))
             if (client.state == ConnState.Streaming) {
                 Text(

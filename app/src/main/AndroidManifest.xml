@@ -37,6 +37,14 @@
             </intent-filter>
         </activity>
 
+        <!-- QR scanner locked to portrait so it doesn't open sideways. -->
+        <activity
+            android:name=".ui.ScanActivity"
+            android:exported="false"
+            android:screenOrientation="sensorPortrait"
+            android:stateNotNeeded="true"
+            android:theme="@style/Theme.TanawPC" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

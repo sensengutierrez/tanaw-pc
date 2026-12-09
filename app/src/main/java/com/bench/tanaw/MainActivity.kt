@@ -14,6 +14,7 @@ import com.bench.tanaw.data.Device
 import com.bench.tanaw.data.DeviceStore
 import com.bench.tanaw.data.parseConnect
 import com.bench.tanaw.ui.DeviceListScreen
+import com.bench.tanaw.ui.L
 import com.bench.tanaw.ui.TanawTheme
 import com.bench.tanaw.ui.ViewerScreen
 import com.bench.tanaw.update.Updater
@@ -30,6 +31,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         store = DeviceStore(this)
+        L.init(this)
 
         setContent {
             TanawTheme {
