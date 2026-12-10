@@ -21,10 +21,20 @@ type Config struct {
 	// nil (field absent) means enabled — it is a core feature of the tool and the
 	// viewer still needs the password. The tray menu can switch it off.
 	Control *bool `json:"control,omitempty"`
+	// Lang is the tray menu language: "tl" (Tagalog, default) or "en" (English).
+	Lang string `json:"lang,omitempty"`
 }
 
 // ControlEnabled reports whether remote mouse/keyboard control is allowed.
 func (c *Config) ControlEnabled() bool { return c.Control == nil || *c.Control }
+
+// LangOrDefault returns the tray language, defaulting to Tagalog.
+func (c *Config) LangOrDefault() string {
+	if c.Lang == "en" {
+		return "en"
+	}
+	return "tl"
+}
 
 func dataDir() string {
 	if d := os.Getenv("TANAW_DATA"); d != "" {

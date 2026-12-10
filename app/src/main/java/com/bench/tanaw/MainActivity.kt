@@ -57,7 +57,7 @@ class MainActivity : ComponentActivity() {
                 var showSplash by remember { mutableStateOf(true) }
                 LaunchedEffect(Unit) {
                     if (Settings.sound) Chime.play()
-                    delay(950)
+                    delay(1800)
                     showSplash = false
                 }
 
