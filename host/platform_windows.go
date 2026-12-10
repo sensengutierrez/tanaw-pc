@@ -194,47 +194,61 @@ func runTray(ctx context.Context, app *App) {
 		systray.SetIcon(iconIdle)
 		systray.SetTooltip("TanawPC")
 
+		// Tray language ("tl" default / "en"); every label goes through T so the
+		// Settings → Language submenu can switch the whole menu live.
+		curLang := app.host.lang()
+		T := func(tl, en string) string {
+			if curLang == "en" {
+				return en
+			}
+			return tl
+		}
+
 		title := systray.AddMenuItem("TanawPC "+version, "")
 		title.Disable()
-		status := systray.AddMenuItem("Kumokonekta…", "")
+		status := systray.AddMenuItem("", "")
 		status.Disable()
 		recState := systray.AddMenuItem("", "")
 		recState.Disable()
 		recState.Hide()
 		systray.AddSeparator()
-		idItem := systray.AddMenuItem("PC ID: "+app.cfg.PrettyID()+"   (i-click para kopyahin)", "")
-		pwItem := systray.AddMenuItem("Password: "+app.cfg.Password+"   (i-click para kopyahin)", "")
-		newPw := systray.AddMenuItem("Gumawa ng bagong password", "Lahat ng phone ay kailangang mag-type ulit ng password")
+		idItem := systray.AddMenuItem("", "")
+		pwItem := systray.AddMenuItem("", "")
+		newPw := systray.AddMenuItem("", "")
 		systray.AddSeparator()
-		showQR := systray.AddMenuItem("Ipakita ang QR code (i-scan sa phone)", "")
-		openViewer := systray.AddMenuItem("Buksan ang viewer sa browser", "")
-		checkUpd := systray.AddMenuItem("Mag-check ng update", "")
-		controlItem := systray.AddMenuItemCheckbox("Payagan ang remote control (mouse/keyboard)", "Puwedeng kontrolin ng naka-connect na phone ang mouse at keyboard ng PC na ito", app.host.controlEnabled())
-		autoItem := systray.AddMenuItemCheckbox("Kusang magbukas pag nag-login", "", autostartEnabled())
-		openLogs := systray.AddMenuItem("Buksan ang folder ng log", "")
+		showQR := systray.AddMenuItem("", "")
+		openViewer := systray.AddMenuItem("", "")
+		checkUpd := systray.AddMenuItem("", "")
+		// Settings submenu: language + the on/off options.
+		settings := systray.AddMenuItem("", "")
+		langTl := settings.AddSubMenuItemCheckbox("Tagalog", "", curLang == "tl")
+		langEn := settings.AddSubMenuItemCheckbox("English", "", curLang == "en")
+		controlItem := settings.AddSubMenuItemCheckbox("", "", app.host.controlEnabled())
+		autoItem := settings.AddSubMenuItemCheckbox("", "", autostartEnabled())
+		openLogs := systray.AddMenuItem("", "")
 		systray.AddSeparator()
-		quit := systray.AddMenuItem("Isara ang TanawPC", "")
+		quit := systray.AddMenuItem("", "")
 
-		app.onStatus(func(s Status) {
+		var lastStatus Status
+		renderStatus := func(s Status) {
 			// Persistent, visible "camera/mic on" state in the tray, alongside the
 			// on-screen badge, whenever the webcam or microphone is streaming.
 			switch {
 			case s.CamOn && s.MicOn:
-				recState.SetTitle("🔴 Nakikita ang CAMERA at naririnig ang MIC")
+				recState.SetTitle(T("🔴 Nakikita ang CAMERA at naririnig ang MIC", "🔴 CAMERA is visible and MIC is heard"))
 				recState.Show()
 			case s.CamOn:
-				recState.SetTitle("🔴 Nakikita ang CAMERA mo ngayon")
+				recState.SetTitle(T("🔴 Nakikita ang CAMERA mo ngayon", "🔴 Your CAMERA is visible now"))
 				recState.Show()
 			case s.MicOn:
-				recState.SetTitle("🔴 Naririnig ang MIC mo ngayon")
+				recState.SetTitle(T("🔴 Naririnig ang MIC mo ngayon", "🔴 Your MIC is heard now"))
 				recState.Show()
 			default:
 				recState.Hide()
 			}
 			switch {
 			case s.Connected && s.Viewers > 0:
-				msg := fmt.Sprintf("● May nanonood ngayon (%d)", s.Viewers)
-				status.SetTitle(msg)
+				status.SetTitle(fmt.Sprintf(T("● May nanonood ngayon (%d)", "● Someone is watching (%d)"), s.Viewers))
 				systray.SetIcon(iconWatch)
 				if s.CamOn || s.MicOn {
 					systray.SetTooltip("TanawPC: may nanonood — camera/mic ON")
@@ -242,11 +256,11 @@ func runTray(ctx context.Context, app *App) {
 					systray.SetTooltip("TanawPC: may nanonood ng screen")
 				}
 			case s.Connected:
-				status.SetTitle("● Online, walang nanonood")
+				status.SetTitle(T("● Online, walang nanonood", "● Online, nobody watching"))
 				systray.SetIcon(iconIdle)
 				systray.SetTooltip("TanawPC: online")
 			default:
-				msg := "Offline"
+				msg := T("Offline", "Offline")
 				if s.Err != "" {
 					msg += ": " + s.Err
 				}
@@ -257,7 +271,28 @@ func runTray(ctx context.Context, app *App) {
 				systray.SetIcon(iconIdle)
 				systray.SetTooltip("TanawPC: offline")
 			}
-		})
+		}
+
+		// Apply (or re-apply) every static label in the current language.
+		applyLang := func() {
+			idItem.SetTitle("PC ID: " + app.cfg.PrettyID() + T("   (i-click para kopyahin)", "   (click to copy)"))
+			pwItem.SetTitle("Password: " + app.host.config().Password + T("   (i-click para kopyahin)", "   (click to copy)"))
+			newPw.SetTitle(T("Gumawa ng bagong password", "Make a new password"))
+			newPw.SetTooltip(T("Lahat ng phone ay kailangang mag-type ulit ng password", "Every phone must type the password again"))
+			showQR.SetTitle(T("Ipakita ang QR code (i-scan sa phone)", "Show QR code (scan on phone)"))
+			openViewer.SetTitle(T("Buksan ang viewer sa browser", "Open the viewer in a browser"))
+			checkUpd.SetTitle(T("Mag-check ng update", "Check for updates"))
+			settings.SetTitle(T("⚙ Mga setting", "⚙ Settings"))
+			controlItem.SetTitle(T("Payagan ang remote control (mouse/keyboard)", "Allow remote control (mouse/keyboard)"))
+			controlItem.SetTooltip(T("Puwedeng kontrolin ng naka-connect na phone ang mouse at keyboard ng PC na ito", "A connected phone can control this PC's mouse and keyboard"))
+			autoItem.SetTitle(T("Kusang magbukas pag nag-login", "Start automatically on login"))
+			openLogs.SetTitle(T("Buksan ang folder ng log", "Open the log folder"))
+			quit.SetTitle(T("Isara ang TanawPC", "Close TanawPC"))
+			renderStatus(lastStatus)
+		}
+		applyLang()
+
+		app.onStatus(func(s Status) { lastStatus = s; renderStatus(s) })
 
 		go func() {
 			for {
@@ -275,7 +310,7 @@ func runTray(ctx context.Context, app *App) {
 						logf("new password: %v", err)
 						continue
 					}
-					pwItem.SetTitle("Password: " + pw + "   (i-click para kopyahin)")
+					pwItem.SetTitle("Password: " + pw + T("   (i-click para kopyahin)", "   (click to copy)"))
 					_ = clipboard.WriteAll(pw)
 				case <-showQR.ClickedCh:
 					if path, err := writeQRPNG(app.host.config()); err != nil {
@@ -286,20 +321,32 @@ func runTray(ctx context.Context, app *App) {
 				case <-openViewer.ClickedCh:
 					openURL(app.viewerURL())
 				case <-checkUpd.ClickedCh:
-					checkUpd.SetTitle("Nagche-check ng update…")
+					checkUpd.SetTitle(T("Nagche-check ng update…", "Checking for updates…"))
 					go func() {
 						path, tag, err := CheckForUpdate(ctx)
 						switch {
 						case err != nil:
 							logf("update check: %v", err)
-							checkUpd.SetTitle("Mag-check ng update (hindi ma-check ngayon)")
+							checkUpd.SetTitle(T("Mag-check ng update (hindi ma-check ngayon)", "Check for updates (can't check now)"))
 						case path == "":
-							checkUpd.SetTitle("Mag-check ng update (pinakabago na: " + version + ")")
+							checkUpd.SetTitle(T("Mag-check ng update (pinakabago na: "+version+")", "Check for updates (already newest: "+version+")"))
 						default:
-							checkUpd.SetTitle("Nag-a-update sa " + tag + "…")
+							checkUpd.SetTitle(T("Nag-a-update sa "+tag+"…", "Updating to "+tag+"…"))
 							app.applyUpdate(path, tag)
 						}
 					}()
+				case <-langTl.ClickedCh:
+					curLang = "tl"
+					langTl.Check()
+					langEn.Uncheck()
+					_ = app.host.SetLang("tl")
+					applyLang()
+				case <-langEn.ClickedCh:
+					curLang = "en"
+					langEn.Check()
+					langTl.Uncheck()
+					_ = app.host.SetLang("en")
+					applyLang()
 				case <-controlItem.ClickedCh:
 					on := !controlItem.Checked()
 					if err := app.host.SetControl(on); err != nil {

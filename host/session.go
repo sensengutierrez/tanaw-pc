@@ -89,6 +89,20 @@ func (h *Host) controlEnabled() bool {
 	return h.cfg.ControlEnabled()
 }
 
+// SetLang changes the tray language ("tl" or "en") and saves it.
+func (h *Host) SetLang(lang string) error {
+	h.cfgMu.Lock()
+	defer h.cfgMu.Unlock()
+	h.cfg.Lang = lang
+	return saveConfig(h.cfg)
+}
+
+func (h *Host) lang() string {
+	h.cfgMu.Lock()
+	defer h.cfgMu.Unlock()
+	return h.cfg.LangOrDefault()
+}
+
 func (h *Host) status(s Status) {
 	if h.onStatus != nil {
 		h.onStatus(s)

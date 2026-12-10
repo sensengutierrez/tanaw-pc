@@ -14,17 +14,19 @@ object Chime {
         Thread {
             runCatching {
                 val sr = 44100
-                val notes = listOf(659.25 to 0.10, 987.77 to 0.24) // E5 then B5
+                // A clear rising three-note arpeggio (E5, G#5, B5) so it's audible.
+                val notes = listOf(659.25 to 0.12, 830.61 to 0.12, 987.77 to 0.34)
                 val out = ArrayList<Short>()
                 for ((freq, dur) in notes) {
                     val n = (sr * dur).toInt()
-                    val atk = sr * 0.008
-                    val rel = sr * 0.05
+                    val atk = sr * 0.006
+                    val rel = sr * 0.06
                     for (i in 0 until n) {
                         val t = i.toDouble() / sr
                         val env = min(1.0, i / atk) * min(1.0, (n - i) / rel)
-                        val s = sin(2 * PI * freq * t) * env * 0.35
-                        out.add((s * Short.MAX_VALUE).toInt().toShort())
+                        // Base tone plus a soft second harmonic for a fuller, louder sound.
+                        val s = (sin(2 * PI * freq * t) + 0.3 * sin(4 * PI * freq * t)) * env * 0.5
+                        out.add((s.coerceIn(-1.0, 1.0) * Short.MAX_VALUE).toInt().toShort())
                     }
                 }
                 val buf = ShortArray(out.size) { out[it] }
