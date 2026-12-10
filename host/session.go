@@ -111,7 +111,7 @@ func (h *Host) status(s Status) {
 
 // Run connects forever, reconnecting with backoff, until ctx is done.
 func (h *Host) Run(ctx context.Context) {
-	backoff := time.Second
+	backoff := 500 * time.Millisecond
 	for ctx.Err() == nil {
 		started := time.Now()
 		err := h.session(ctx)
@@ -134,16 +134,21 @@ func (h *Host) Run(ctx context.Context) {
 		}
 		logf("relay: %s", msg)
 		h.emit(func(s *Status) { *s = Status{Connected: false, Err: msg} })
-		if time.Since(started) > time.Minute {
-			backoff = time.Second
+		// Any connection that lasted a little while was healthy: retry quickly so
+		// the PC re-registers fast after a Wi-Fi blip or sleep and viewers don't
+		// sit on "PC offline". The backoff is capped low for the same reason.
+		if time.Since(started) > 20*time.Second {
+			backoff = 500 * time.Millisecond
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(backoff):
 		}
-		if backoff < 15*time.Second {
+		if backoff < 5*time.Second {
 			backoff *= 2
+		} else {
+			backoff = 5 * time.Second
 		}
 	}
 }
