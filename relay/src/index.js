@@ -45,6 +45,18 @@ export class Room {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
+    // Answer app-level keepalive pings automatically, even while the Durable
+    // Object is hibernating. This keeps host and viewer sockets healthy under
+    // load and stops the host falsely deciding the link is dead and reconnecting
+    // (which briefly shows "PC offline" to the phone).
+    try {
+      this.ctx.setWebSocketAutoResponse(
+        new WebSocketRequestResponsePair(
+          JSON.stringify({ t: "ping" }),
+          JSON.stringify({ t: "pong" }),
+        ),
+      );
+    } catch (_) {}
   }
 
   host(except) {
