@@ -252,7 +252,7 @@ class RelayClient(
         if (closed) return
         if (code == 4001) { main.post { state = ConnState.WrongPassword }; return }
         if (code == 4002) { main.post { state = ConnState.Locked }; return }
-        val wait = minOf(10000L, 1000L shl minOf(retry++, 4))
+        val wait = minOf(5000L, 500L shl minOf(retry++, 4))
         main.post { if (state == ConnState.Streaming) state = ConnState.Connecting }
         main.postDelayed({ if (!closed) connect() }, wait)
     }

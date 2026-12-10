@@ -1,7 +1,8 @@
 package com.bench.tanaw.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -42,13 +43,10 @@ val BAR_DEFAULT_ORDER = listOf(
 )
 
 /**
- * A movable, auto-hiding side bar of round coloured icons with labels. The user
- * can drag it to either edge and up/down, and edit which buttons show and in what
- * order. It collapses to a small tab after a few idle seconds.
- *
- * [actions] is the full set of currently-available controls (already reflecting
- * the PC's capabilities); this composable applies the saved order, hidden set,
- * side and position from [Settings].
+ * A movable, auto-hiding side bar of round coloured icons with labels. Long-press
+ * the bar and drag to move it to either edge and up/down; the circles always line
+ * up in one straight column. It collapses to a slim edge handle after a few idle
+ * seconds. The edit sheet chooses which buttons show and their order.
  */
 @Composable
 fun BoxScope.SideBar(actions: List<BarAction>) {
@@ -69,7 +67,6 @@ fun BoxScope.SideBar(actions: List<BarAction>) {
 
         var showEdit by remember { mutableStateOf(false) }
 
-        // Order the available actions by the saved order, dropping hidden ones.
         val byId = actions.associateBy { it.id }
         val ordered = (Settings.barOrder.ifEmpty { BAR_DEFAULT_ORDER })
             .filter { it in byId && it !in Settings.barHidden }
@@ -82,97 +79,103 @@ fun BoxScope.SideBar(actions: List<BarAction>) {
 
         val snappedX = if (side == BarSide.Left) 0f else (maxW - barW).coerceAtLeast(0f)
         val snappedY = (anchor * (maxH - barH).coerceAtLeast(0f))
-        val x = if (dragging) drag.x else snappedX
-        val y = if (dragging) drag.y else snappedY
 
         if (!open) {
-            // Collapsed: a small tab on the saved edge, at the saved height.
-            val tabShape = if (side == BarSide.Left)
-                RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp)
-            else RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp)
-            Surface(
-                color = Panel, shape = tabShape,
-                modifier = Modifier
+            // Collapsed: a slim, unobtrusive edge handle at the saved side and height.
+            val handleShape = RoundedCornerShape(10.dp)
+            Box(
+                Modifier
                     .onSizeChanged { barW = it.width; barH = it.height }
                     .offset { IntOffset(snappedX.roundToInt(), snappedY.roundToInt()) }
-                    .align(Alignment.TopStart),
-            ) {
-                IconButton(onClick = { open = true }) {
-                    Icon(
-                        if (side == BarSide.Left) Icons.Default.ChevronRight else Icons.Default.ChevronLeft,
-                        tr("Buksan ang menu", "Open menu"),
-                    )
-                }
-            }
-            if (showEdit) BarEditDialog(byId.keys) { showEdit = false; held = false; side = Settings.barSide; anchor = Settings.barAnchor }
+                    .align(Alignment.TopStart)
+                    .padding(vertical = 2.dp)
+                    .size(width = 6.dp, height = 54.dp)
+                    .background(Color(0x66FFFFFF), handleShape)
+                    // Tap opens; long-press and drag re-opens and moves it.
+                    .pointerInput(Unit) {
+                        detectTapGestures(onTap = { open = true })
+                    }
+                    .pointerInput(maxW, maxH, barW, barH) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { open = true; held = true; dragging = true; drag = Offset(snappedX, snappedY) },
+                            onDrag = { ch, amt ->
+                                ch.consume()
+                                drag = Offset(
+                                    (drag.x + amt.x).coerceIn(0f, (maxW - barW).coerceAtLeast(0f)),
+                                    (drag.y + amt.y).coerceIn(0f, (maxH - barH).coerceAtLeast(0f)),
+                                )
+                            },
+                            onDragEnd = { dragging = false; held = false },
+                        )
+                    },
+            )
+            if (showEdit) BarEditDialog { showEdit = false; held = false }
             return@BoxWithConstraints
         }
 
+        val x = if (dragging) drag.x else snappedX
+        val y = if (dragging) drag.y else snappedY
         val barShape = if (side == BarSide.Left)
             RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp)
         else RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
+        val colAlign = if (side == BarSide.Left) Alignment.Start else Alignment.End
 
         Surface(
             color = Panel, shape = barShape,
             modifier = Modifier
                 .onSizeChanged { barW = it.width; barH = it.height }
                 .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
-                .align(Alignment.TopStart),
+                .align(Alignment.TopStart)
+                // Long-press anywhere on the bar, then drag, to move it to either side.
+                .pointerInput(maxW, maxH, barW, barH) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { held = true; dragging = true; drag = Offset(snappedX, snappedY) },
+                        onDrag = { ch, amt ->
+                            ch.consume()
+                            drag = Offset(
+                                (drag.x + amt.x).coerceIn(0f, (maxW - barW).coerceAtLeast(0f)),
+                                (drag.y + amt.y).coerceIn(0f, (maxH - barH).coerceAtLeast(0f)),
+                            )
+                        },
+                        onDragEnd = {
+                            dragging = false; held = false; poke++
+                            val newSide = if (drag.x + barW / 2f < maxW / 2f) BarSide.Left else BarSide.Right
+                            val denom = (maxH - barH).coerceAtLeast(1f)
+                            val newAnchor = (drag.y / denom).coerceIn(0f, 1f)
+                            side = newSide; anchor = newAnchor
+                            Settings.applyBarSide(newSide); Settings.applyBarAnchor(newAnchor)
+                        },
+                    )
+                },
         ) {
             Column(
-                Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                Modifier.padding(horizontal = 6.dp, vertical = 4.dp).verticalScroll(rememberScrollState()),
+                horizontalAlignment = colAlign,
             ) {
-                // Drag handle + quick actions (hide / edit). Dragging this moves the bar.
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.pointerInput(maxW, maxH, barW, barH) {
-                        detectDragGestures(
-                            onDragStart = { held = true; dragging = true; drag = Offset(snappedX, snappedY) },
-                            onDrag = { ch, amt ->
-                                ch.consume()
-                                val nx = (drag.x + amt.x).coerceIn(0f, (maxW - barW).coerceAtLeast(0f))
-                                val ny = (drag.y + amt.y).coerceIn(0f, (maxH - barH).coerceAtLeast(0f))
-                                drag = Offset(nx, ny)
-                            },
-                            onDragEnd = {
-                                dragging = false; held = false; poke++
-                                val newSide = if (drag.x + barW / 2f < maxW / 2f) BarSide.Left else BarSide.Right
-                                val denom = (maxH - barH).coerceAtLeast(1f)
-                                val newAnchor = (drag.y / denom).coerceIn(0f, 1f)
-                                side = newSide; anchor = newAnchor
-                                Settings.applyBarSide(newSide); Settings.applyBarAnchor(newAnchor)
-                            },
+                // Small, quiet top controls: a move affordance, edit, and hide.
+                Icon(
+                    Icons.Default.DragIndicator, tr("Pindutin nang matagal para ilipat", "Long-press to move"),
+                    tint = Color(0x77FFFFFF), modifier = Modifier.padding(4.dp).size(16.dp),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { showEdit = true; held = true }, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Default.Tune, tr("I-edit ang bar", "Edit bar"), tint = Color(0xBBFFFFFF), modifier = Modifier.size(17.dp))
+                    }
+                    IconButton(onClick = { open = false }, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            if (side == BarSide.Left) Icons.Default.ChevronLeft else Icons.Default.ChevronRight,
+                            tr("Itago", "Hide"), tint = Color(0xBBFFFFFF), modifier = Modifier.size(17.dp),
                         )
-                    },
-                ) {
-                    Icon(
-                        Icons.Default.DragIndicator, tr("Hilahin para ilipat", "Drag to move"),
-                        tint = Color(0x99FFFFFF), modifier = Modifier.size(18.dp),
-                    )
-                }
-                IconButton(onClick = { showEdit = true; held = true }, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Default.Tune, tr("I-edit ang bar", "Edit bar"), tint = Color(0xBBFFFFFF), modifier = Modifier.size(18.dp))
-                }
-                IconButton(onClick = { open = false }, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        if (side == BarSide.Left) Icons.Default.ChevronLeft else Icons.Default.ChevronRight,
-                        tr("Itago", "Hide"), tint = Color(0xBBFFFFFF), modifier = Modifier.size(18.dp),
-                    )
+                    }
                 }
                 Spacer(Modifier.height(2.dp))
-                Column(
-                    Modifier.verticalScroll(rememberScrollState()),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    ordered.forEach { a ->
-                        RoundIcon(a, labelsOn, side) { poke++; a.onClick() }
-                    }
+                ordered.forEach { a ->
+                    RoundIcon(a, labelsOn, side) { poke++; a.onClick() }
                 }
             }
         }
 
-        if (showEdit) BarEditDialog(byId.keys) { showEdit = false; held = false; side = Settings.barSide; anchor = Settings.barAnchor }
+        if (showEdit) BarEditDialog { showEdit = false; held = false }
     }
 }
 
@@ -184,10 +187,8 @@ private fun RoundIcon(a: BarAction, labelsOn: Boolean, side: BarSide, onClick: (
             color = if (a.active) (a.activeColor ?: a.color) else a.color,
             modifier = Modifier.size(44.dp),
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
-                    Icon(a.icon, a.label, tint = Color.White, modifier = Modifier.size(22.dp))
-                }
+            IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
+                Icon(a.icon, a.label, tint = Color.White, modifier = Modifier.size(22.dp))
             }
         }
     }
@@ -200,21 +201,18 @@ private fun RoundIcon(a: BarAction, labelsOn: Boolean, side: BarSide, onClick: (
                 .padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.End,
-        modifier = Modifier.padding(vertical = 3.dp).widthIn(min = 44.dp),
-    ) {
-        if (labelsOn && side == BarSide.Right) { label(); Spacer(Modifier.width(6.dp)) }
+    // Circle always sits on the bar's edge so the circles form one straight column;
+    // the label hangs toward the screen on the inner side.
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 3.dp)) {
+        if (labelsOn && side == BarSide.Right) { label(); Spacer(Modifier.width(8.dp)) }
         circle()
-        if (labelsOn && side == BarSide.Left) { Spacer(Modifier.width(6.dp)); label() }
+        if (labelsOn && side == BarSide.Left) { Spacer(Modifier.width(8.dp)); label() }
     }
 }
 
-/** Edit which buttons show, their order, labels, and which side. */
+/** Edit which buttons show, their order, and labels. (Side is changed by dragging.) */
 @Composable
-private fun BarEditDialog(allIds: Set<String>, onDismiss: () -> Unit) {
-    // Work on a local copy of the order, seeded with any new/available ids.
+private fun BarEditDialog(onDismiss: () -> Unit) {
     val labelOf = mapOf(
         "exit" to tr("Umalis", "Leave"),
         "quality" to tr("Kalidad", "Quality"),
@@ -233,7 +231,6 @@ private fun BarEditDialog(allIds: Set<String>, onDismiss: () -> Unit) {
     var order by remember { mutableStateOf(base.toList()) }
     var hidden by remember { mutableStateOf(Settings.barHidden) }
     var labels by remember { mutableStateOf(Settings.barLabels) }
-    var side by remember { mutableStateOf(Settings.barSide) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -241,18 +238,12 @@ private fun BarEditDialog(allIds: Set<String>, onDismiss: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    tr("Piliin, i-off, o baguhin ang pagkakasunod ng mga button. Puwede mo ring hilahin ang bar sa screen para ilipat.",
-                        "Choose, turn off, or reorder the buttons. You can also drag the bar on the screen to move it."),
+                    tr("Piliin, i-off, o baguhin ang pagkakasunod ng mga button. Para ilipat ang bar, pindutin ito nang matagal sa screen tapos hilahin.",
+                        "Choose, turn off, or reorder the buttons. To move the bar, long-press it on the screen and drag."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("Panig:", "Side:"), modifier = Modifier.padding(end = 8.dp))
-                    FilterChip(selected = side == BarSide.Left, onClick = { side = BarSide.Left }, label = { Text(tr("Kaliwa", "Left")) })
-                    Spacer(Modifier.width(6.dp))
-                    FilterChip(selected = side == BarSide.Right, onClick = { side = BarSide.Right }, label = { Text(tr("Kanan", "Right")) })
-                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(tr("Ipakita ang label", "Show labels"), modifier = Modifier.weight(1f))
                     Switch(checked = labels, onCheckedChange = { labels = it })
@@ -276,14 +267,14 @@ private fun BarEditDialog(allIds: Set<String>, onDismiss: () -> Unit) {
                     }
                 }
                 TextButton(onClick = {
-                    order = BAR_DEFAULT_ORDER; hidden = emptySet(); labels = true; side = BarSide.Right
+                    order = BAR_DEFAULT_ORDER; hidden = emptySet(); labels = true
                 }) { Text(tr("Ibalik sa default", "Reset to default")) }
             }
         },
         confirmButton = {
             TextButton(onClick = {
                 Settings.applyBarOrder(order); Settings.applyBarHidden(hidden)
-                Settings.applyBarLabels(labels); Settings.applyBarSide(side)
+                Settings.applyBarLabels(labels)
                 onDismiss()
             }) { Text(tr("I-save", "Save")) }
         },
