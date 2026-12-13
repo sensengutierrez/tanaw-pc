@@ -81,16 +81,19 @@ fun BoxScope.SideBar(actions: List<BarAction>) {
         val snappedY = (anchor * (maxH - barH).coerceAtLeast(0f))
 
         if (!open) {
-            // Collapsed: a slim, unobtrusive edge handle at the saved side and height.
-            val handleShape = RoundedCornerShape(10.dp)
+            // Collapsed: a small but clearly visible edge tab, at the saved side and
+            // height, with a chevron pointing inward. Tap it to bring the bar back.
+            val handleShape = if (side == BarSide.Left)
+                RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp)
+            else RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp)
             Box(
                 Modifier
                     .onSizeChanged { barW = it.width; barH = it.height }
                     .offset { IntOffset(snappedX.roundToInt(), snappedY.roundToInt()) }
                     .align(Alignment.TopStart)
                     .padding(vertical = 2.dp)
-                    .size(width = 6.dp, height = 54.dp)
-                    .background(Color(0x66FFFFFF), handleShape)
+                    .size(width = 22.dp, height = 68.dp)
+                    .background(Blue.copy(alpha = 0.9f), handleShape)
                     // Tap opens; long-press and drag re-opens and moves it.
                     .pointerInput(Unit) {
                         detectTapGestures(onTap = { open = true })
@@ -108,7 +111,13 @@ fun BoxScope.SideBar(actions: List<BarAction>) {
                             onDragEnd = { dragging = false; held = false },
                         )
                     },
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (side == BarSide.Left) Icons.Default.ChevronRight else Icons.Default.ChevronLeft,
+                    tr("Ipakita ang menu", "Show menu"), tint = Color.White, modifier = Modifier.size(20.dp),
+                )
+            }
             if (showEdit) BarEditDialog { showEdit = false; held = false }
             return@BoxWithConstraints
         }

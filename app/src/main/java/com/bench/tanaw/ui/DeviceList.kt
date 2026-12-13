@@ -229,6 +229,11 @@ private fun SettingsDialog(onDismiss: () -> Unit) {
 
                 Spacer(Modifier.height(12.dp))
                 Text(signature, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                Text(
+                    tr("Bersyon ", "Version ") + com.bench.tanaw.BuildConfig.VERSION_NAME,
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+                )
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(tr("Sara", "Close")) } },

@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -146,52 +147,66 @@ fun ViewerScreen(
                         contentScale = ContentScale.Fit,
                     )
 
-                    // Gesture overlay (box/screen space). Two fingers always pinch-zoom
-                    // and pan; one finger drives remote control when it is on.
+                    // Gesture overlay (box/screen space). Two fingers pinch-zoom (around
+                    // the pinch point) and pan; one finger drives remote control when on.
                     val controlMod = if (controlOn) {
                         Modifier
-                            .pointerInput(fw, fh, bw, bh, zoom) {
+                            .pointerInput(fw, fh, bw, bh, zoom, pan) {
                                 detectTapGestures(
                                     onTap = { p -> toNorm(p)?.let { client.ctlClick(it.first, it.second) } },
                                     onDoubleTap = { p -> toNorm(p)?.let { client.ctlDouble(it.first, it.second) } },
                                     onLongPress = { p -> toNorm(p)?.let { client.ctlClick(it.first, it.second, "right") } },
                                 )
                             }
-                            .pointerInput(fw, fh, bw, bh) {
-                                // One-finger drag scrolls (mouse wheel), ~18px per notch.
-                                var accY = 0f; var accX = 0f
-                                val step = 18f
+                            .pointerInput(fw, fh, bw, bh, zoom, pan) {
+                                // One-finger drag moves the PC cursor so it follows the
+                                // finger — the user can see exactly where a click will land.
                                 detectDragGestures(
-                                    onDragStart = { accY = 0f; accX = 0f },
-                                    onDrag = { change, amount ->
+                                    onDrag = { change, _ ->
                                         change.consume()
-                                        accY += amount.y; accX += amount.x
-                                        while (accY >= step) { client.ctlScroll(120); accY -= step }
-                                        while (accY <= -step) { client.ctlScroll(-120); accY += step }
-                                        while (accX >= step) { client.ctlScroll(0, -120); accX -= step }
-                                        while (accX <= -step) { client.ctlScroll(0, 120); accX += step }
+                                        toNorm(change.position)?.let { client.ctlMove(it.first, it.second) }
                                     },
                                 )
                             }
                     } else Modifier
                     Box(
                         Modifier.fillMaxSize()
-                            .pointerInput(Unit) {
+                            .pointerInput(controlOn, dispW, dispH) {
                                 // Only ≥2 fingers zoom/pan, so single-finger control taps
-                                // and scrolls pass straight through.
+                                // and cursor moves pass straight through.
+                                var accY = 0f; var accX = 0f
+                                val step = 18f
                                 awaitEachGesture {
                                     awaitFirstDown(requireUnconsumed = false)
+                                    accY = 0f; accX = 0f
                                     do {
                                         val e = awaitPointerEvent()
-                                        val down = e.changes.count { it.pressed }
-                                        if (down >= 2) {
+                                        val downCount = e.changes.count { it.pressed }
+                                        if (downCount >= 2) {
+                                            val centroid = e.calculateCentroid(useCurrent = true)
                                             val zc = e.calculateZoom(); val pc = e.calculatePan()
-                                            val nz = (zoom * zc).coerceIn(1f, 5f)
-                                            val maxX = dispW * (nz - 1f) / 2f
-                                            val maxY = dispH * (nz - 1f) / 2f
-                                            val np = pan + pc
-                                            pan = Offset(np.x.coerceIn(-maxX, maxX), np.y.coerceIn(-maxY, maxY))
-                                            zoom = nz
+                                            val z0 = zoom
+                                            val z1 = (z0 * zc).coerceIn(1f, 5f)
+                                            if (z1 > 1f && centroid != Offset.Unspecified) {
+                                                // Zoom toward the pinch point, then apply the pan drag.
+                                                val r = z1 / z0
+                                                var nx = centroid.x - pivotX - r * (centroid.x - pan.x - pivotX) + pc.x
+                                                var ny = centroid.y - pivotY - r * (centroid.y - pan.y - pivotY) + pc.y
+                                                val maxX = dispW * (z1 - 1f) / 2f
+                                                val maxY = dispH * (z1 - 1f) / 2f
+                                                pan = Offset(nx.coerceIn(-maxX, maxX), ny.coerceIn(-maxY, maxY))
+                                                zoom = z1
+                                            } else {
+                                                // Back to fit; a two-finger drag here scrolls the PC.
+                                                zoom = 1f; pan = Offset.Zero
+                                                if (controlOn) {
+                                                    accY += pc.y; accX += pc.x
+                                                    while (accY >= step) { client.ctlScroll(120); accY -= step }
+                                                    while (accY <= -step) { client.ctlScroll(-120); accY += step }
+                                                    while (accX >= step) { client.ctlScroll(0, -120); accX -= step }
+                                                    while (accX <= -step) { client.ctlScroll(0, 120); accX += step }
+                                                }
+                                            }
                                             e.changes.forEach { it.consume() }
                                         }
                                     } while (e.changes.any { it.pressed })
@@ -230,8 +245,8 @@ fun ViewerScreen(
             }
             if (showHint) {
                 Text(
-                    tr("👆 Remote control ON — tap=click, dalawang-tap=double, pindot-tagal=right, hila=scroll",
-                        "👆 Remote control ON — tap=click, double-tap=double, long-press=right, drag=scroll"),
+                    tr("👆 Remote control ON — tap=click, dalawang-tap=double, pindot-tagal=right, hila=galaw ng cursor, 2-daliri=scroll/zoom",
+                        "👆 Remote control ON — tap=click, double-tap=double, long-press=right, drag=move cursor, 2-finger=scroll/zoom"),
                     color = Color(0xFFBFE3FF),
                     style = MaterialTheme.typography.labelSmall,
                     textAlign = TextAlign.Center,

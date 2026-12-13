@@ -53,6 +53,17 @@ class MainActivity : ComponentActivity() {
                 var active by remember { mutableStateOf<Device?>(null) }
                 var update by remember { mutableStateOf<Updater.Release?>(null) }
 
+                // The viewer can lock the orientation (its Rotate button); restore the
+                // normal auto-rotate behaviour whenever we are back on the device list,
+                // so the Settings button and the rest stay reachable.
+                LaunchedEffect(active == null, Settings.autoRotate) {
+                    if (active == null) {
+                        requestedOrientation = if (Settings.autoRotate)
+                            ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                        else ActivityInfo.SCREEN_ORIENTATION_USER
+                    }
+                }
+
                 // Brief open animation + optional chime, once per launch.
                 var showSplash by remember { mutableStateOf(true) }
                 LaunchedEffect(Unit) {
