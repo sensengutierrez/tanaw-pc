@@ -2,6 +2,10 @@ package com.bench.tanaw.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -19,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -92,6 +97,18 @@ fun ViewerScreen(
     // Control only makes sense once the PC says it allows it.
     if (!client.controlSupported && controlOn) { controlOn = false; keyboardOn = false }
 
+    // Pinch-to-zoom of the remote screen (two fingers), with panning while zoomed.
+    var zoom by remember { mutableStateOf(1f) }
+    var pan by remember { mutableStateOf(Offset.Zero) }
+
+    // The "remote control on" hint shows briefly when control turns on, then hides
+    // itself so it doesn't sit over the screen.
+    var showHint by remember { mutableStateOf(false) }
+    LaunchedEffect(controlOn) {
+        if (controlOn) { showHint = true; kotlinx.coroutines.delay(3500); showHint = false }
+        else showHint = false
+    }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         containerColor = Color.Black,
@@ -106,18 +123,34 @@ fun ViewerScreen(
                     val dispW = fw * scale; val dispH = fh * scale
                     val offX = (bw - dispW) / 2f; val offY = (bh - dispH) / 2f
 
-                    // Map a touch point on the displayed image to a 0..1 screen coordinate.
+                    val pivotX = bw / 2f; val pivotY = bh / 2f
+
+                    // Map a touch point (box/screen space) to a 0..1 screen coordinate,
+                    // undoing the current zoom and pan first.
                     fun toNorm(p: Offset): Pair<Float, Float>? {
                         if (dispW <= 0f || dispH <= 0f) return null
-                        val x = (p.x - offX) / dispW
-                        val y = (p.y - offY) / dispH
+                        val cx = pivotX + (p.x - pan.x - pivotX) / zoom
+                        val cy = pivotY + (p.y - pan.y - pivotY) / zoom
+                        val x = (cx - offX) / dispW
+                        val y = (cy - offY) / dispH
                         if (x < 0f || x > 1f || y < 0f || y > 1f) return null
                         return x to y
                     }
 
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = tr("Screen ng ", "Screen of ") + device.name,
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y
+                        },
+                        contentScale = ContentScale.Fit,
+                    )
+
+                    // Gesture overlay (box/screen space). Two fingers always pinch-zoom
+                    // and pan; one finger drives remote control when it is on.
                     val controlMod = if (controlOn) {
                         Modifier
-                            .pointerInput(fw, fh, bw, bh) {
+                            .pointerInput(fw, fh, bw, bh, zoom) {
                                 detectTapGestures(
                                     onTap = { p -> toNorm(p)?.let { client.ctlClick(it.first, it.second) } },
                                     onDoubleTap = { p -> toNorm(p)?.let { client.ctlDouble(it.first, it.second) } },
@@ -141,26 +174,31 @@ fun ViewerScreen(
                                 )
                             }
                     } else Modifier
-
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = tr("Screen ng ", "Screen of ") + device.name,
-                        modifier = Modifier.fillMaxSize().then(controlMod),
-                        contentScale = ContentScale.Fit,
+                    Box(
+                        Modifier.fillMaxSize()
+                            .pointerInput(Unit) {
+                                // Only ≥2 fingers zoom/pan, so single-finger control taps
+                                // and scrolls pass straight through.
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    do {
+                                        val e = awaitPointerEvent()
+                                        val down = e.changes.count { it.pressed }
+                                        if (down >= 2) {
+                                            val zc = e.calculateZoom(); val pc = e.calculatePan()
+                                            val nz = (zoom * zc).coerceIn(1f, 5f)
+                                            val maxX = dispW * (nz - 1f) / 2f
+                                            val maxY = dispH * (nz - 1f) / 2f
+                                            val np = pan + pc
+                                            pan = Offset(np.x.coerceIn(-maxX, maxX), np.y.coerceIn(-maxY, maxY))
+                                            zoom = nz
+                                            e.changes.forEach { it.consume() }
+                                        }
+                                    } while (e.changes.any { it.pressed })
+                                }
+                            }
+                            .then(controlMod),
                     )
-                    // Cursor overlay, mapped from frame pixels to the displayed image.
-                    if (fw > 0 && fh > 0 && client.cursorX >= 0 && client.cursorY >= 0) {
-                        val density = LocalContext.current.resources.displayMetrics.density
-                        Box(
-                            Modifier
-                                .offset(
-                                    x = ((offX + client.cursorX * scale) / density - 6).dp,
-                                    y = ((offY + client.cursorY * scale) / density - 6).dp,
-                                )
-                                .size(12.dp)
-                                .background(Color(0xDDEF4444), shape = androidx.compose.foundation.shape.CircleShape),
-                        )
-                    }
                 }
             }
             // Floating webcam view from the PC, shown while the camera is on.
@@ -190,7 +228,7 @@ fun ViewerScreen(
                     }
                 }
             }
-            if (controlOn) {
+            if (showHint) {
                 Text(
                     tr("👆 Remote control ON — tap=click, dalawang-tap=double, pindot-tagal=right, hila=scroll",
                         "👆 Remote control ON — tap=click, double-tap=double, long-press=right, drag=scroll"),

@@ -25,7 +25,9 @@
   #stage { position:relative; flex:1; overflow:auto; display:flex; align-items:center; justify-content:center; background:#000; touch-action:pan-x pan-y pinch-zoom; }
   #screen { max-width:100%; max-height:100%; display:block; }
   #stage.actual #screen { max-width:none; max-height:none; }
-  #cursor { position:absolute; width:12px; height:12px; margin:-6px 0 0 -6px; border-radius:50%; background:rgba(239,68,68,.85); border:2px solid white; pointer-events:none; display:none; }
+  /* The PC now draws its own cursor into the frame, so this overlay stays hidden. */
+  #cursor { display:none; }
+  button.active { background:var(--accent); color:#fff; }
   #overlay { white-space:pre-line; position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:24px; color:var(--muted); pointer-events:none; }
   #bar { display:flex; gap:8px; align-items:center; padding:8px; padding-bottom:max(8px, env(safe-area-inset-bottom)); background:var(--panel); border-top:1px solid var(--line); overflow-x:auto; }
   #bar select, #bar button { padding:8px 10px; font-size:14px; border-radius:8px; }
@@ -63,6 +65,7 @@
     </select>
     <select id="mon" aria-label="Monitor"></select>
     <button class="ghost" id="snd" title="Tunog">🔊</button>
+    <button class="ghost" id="ctl" title="Remote control (mouse/keyboard)" style="display:none">🖱️</button>
     <button class="ghost" id="fit">Fit</button>
     <button class="ghost" id="full">⛶</button>
     <span id="stat"><span class="dot" id="dot"></span><span id="stattext">—</span></span>
@@ -108,6 +111,70 @@
   $("fit").onclick = () => { const a = $("stage").classList.toggle("actual"); $("fit").textContent = a ? "1:1" : "Fit"; placeCursor(); };
   $("full").onclick = () => { document.fullscreenElement ? document.exitFullscreen() : $("viewer").requestFullscreen?.(); };
 
+  // ---- Remote control (PC-to-PC / any browser): mouse + keyboard ----
+  let ctlOn = false, ctlOk = false, lastMove = 0;
+  $("ctl").onclick = () => setControl(!ctlOn);
+  function setControl(on) {
+    ctlOn = on && ctlOk;
+    $("ctl").classList.toggle("active", ctlOn);
+    $("stage").style.cursor = ctlOn ? "crosshair" : "";
+  }
+  function sIn(o) { sendJ(Object.assign({ t: "input" }, o)); }
+  function nrm(e) {
+    const r = $("screen").getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    const x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    const y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+    return [x, y];
+  }
+  function btn(e) { return e.button === 2 ? "right" : e.button === 1 ? "middle" : "left"; }
+  (() => {
+    const scr = $("screen");
+    scr.addEventListener("pointerdown", (e) => {
+      if (!ctlOn) return; e.preventDefault();
+      try { scr.setPointerCapture(e.pointerId); } catch (_) {}
+      const p = nrm(e); if (p) sIn({ a: "down", b: btn(e), x: p[0], y: p[1] });
+    });
+    scr.addEventListener("pointerup", (e) => {
+      if (!ctlOn) return; e.preventDefault();
+      const p = nrm(e); if (p) sIn({ a: "up", b: btn(e), x: p[0], y: p[1] });
+    });
+    scr.addEventListener("pointermove", (e) => {
+      if (!ctlOn) return;
+      const now = performance.now(); if (now - lastMove < 30) return; lastMove = now;
+      const p = nrm(e); if (p) sIn({ a: "move", x: p[0], y: p[1] });
+    });
+    scr.addEventListener("contextmenu", (e) => { if (ctlOn) e.preventDefault(); });
+    scr.addEventListener("wheel", (e) => {
+      if (!ctlOn) return; e.preventDefault();
+      const dy = e.deltaY > 0 ? -120 : e.deltaY < 0 ? 120 : 0;
+      const dx = e.deltaX > 0 ? -120 : e.deltaX < 0 ? 120 : 0;
+      if (dy) sIn({ a: "scroll", dy });
+      if (dx) sIn({ a: "scroll", dy: 0, dx });
+    }, { passive: false });
+  })();
+  const KEYMAP = {
+    Enter: "enter", Backspace: "backspace", Tab: "tab", Escape: "escape", Delete: "delete",
+    Insert: "insert", Home: "home", End: "end", PageUp: "pageup", PageDown: "pagedown",
+    ArrowLeft: "left", ArrowUp: "up", ArrowRight: "right", ArrowDown: "down", " ": "space",
+  };
+  function keyMods(e) {
+    const m = [];
+    if (e.ctrlKey) m.push("ctrl"); if (e.altKey) m.push("alt");
+    if (e.shiftKey) m.push("shift"); if (e.metaKey) m.push("win");
+    return m;
+  }
+  document.addEventListener("keydown", (e) => {
+    if (!ctlOn || $("viewer").style.display === "none") return;
+    const named = KEYMAP[e.key];
+    if (named) { e.preventDefault(); sIn({ a: "key", k: named, mods: keyMods(e) }); return; }
+    if (e.key.length === 1) {
+      e.preventDefault();
+      if (e.ctrlKey || e.altKey || e.metaKey) sIn({ a: "key", k: e.key.toLowerCase(), mods: keyMods(e) });
+      else sIn({ a: "text", s: e.key });
+    }
+  });
+
   function savePrefs() {
     const keep = $("remember").checked;
     localStorage.setItem("tanaw", JSON.stringify({ id: pcId, pw: keep ? pw : "", quality: $("quality").value, sound: soundOn }));
@@ -129,6 +196,8 @@
 
   function stop(msg) {
     wantOpen = false;
+    ctlOk = false; setControl(false);
+    $("ctl").style.display = "none";
     clearTimeout(reconnectTimer);
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
     $("viewer").style.display = "none";
@@ -189,6 +258,9 @@
         sel.style.display = mons > 1 ? "" : "none";
         if (prev && prev < mons) sel.value = prev;
         document.title = `TanawPC · ${(m.info && m.info.name) || pcId}`;
+        ctlOk = !!(m.info && m.info.control);
+        $("ctl").style.display = ctlOk ? "" : "none";
+        if (!ctlOk) setControl(false);
         sendSettings();
         break;
       }
@@ -230,15 +302,8 @@
   }
 
   let cursor = { x: -1, y: -1 };
-  function placeCursor() {
-    const img = $("screen"), c = $("cursor");
-    if (cursor.x < 0 || cursor.y < 0 || !frameW) { c.style.display = "none"; return; }
-    const r = img.getBoundingClientRect(), sr = $("stage").getBoundingClientRect();
-    c.style.left = (r.left - sr.left + $("stage").scrollLeft + cursor.x * r.width / frameW) + "px";
-    c.style.top = (r.top - sr.top + $("stage").scrollTop + cursor.y * r.height / frameH) + "px";
-    c.style.display = "block";
-  }
-  addEventListener("resize", placeCursor);
+  // The PC now draws the cursor into the frame itself, so there is no overlay to place.
+  function placeCursor() {}
 
   // ---- Sound: [2][u8 channels][u32 rate][µ-law samples] ----
   let actx = null, playAt = 0;

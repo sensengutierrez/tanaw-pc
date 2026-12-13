@@ -126,6 +126,12 @@ func (c *Capturer) Grab(s StreamSettings, force bool) ([]byte, error) {
 	}
 	c.lastHash = h
 
+	// Paint the mouse cursor into the frame (the OS capture omits it) so the
+	// viewer can see exactly where a click will land.
+	if cx >= 0 && cy >= 0 {
+		drawCursor(img, cx, cy)
+	}
+
 	var buf bytes.Buffer
 	buf.Grow(9 + dw*dh/8)
 	hdr := make([]byte, 9)
