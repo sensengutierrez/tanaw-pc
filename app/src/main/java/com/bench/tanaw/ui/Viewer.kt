@@ -100,9 +100,6 @@ fun ViewerScreen(
     var zoom by remember { mutableStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
 
-    // Double-tap tracking for remote control (a tap close in time + place = double-click).
-    val lastTap = remember { mutableStateOf(0L to Offset.Zero) }
-
     // The "remote control on" hint shows briefly when control turns on, then hides
     // itself so it doesn't sit over the screen.
     var showHint by remember { mutableStateOf(false) }
@@ -152,39 +149,31 @@ fun ViewerScreen(
                     Box(
                         Modifier.fillMaxSize()
                             .pointerInput(Unit) {
-                                val slop = viewConfiguration.touchSlop
-                                val longMs = viewConfiguration.longPressTimeoutMillis
-                                val dblMs = viewConfiguration.doubleTapTimeoutMillis
                                 val step = 18f
-                                // Turn a box/screen point into a 0..1 screen coordinate,
-                                // undoing the current zoom/pan — reads live geometry each time.
-                                fun norm(p: Offset): Pair<Float, Float>? {
+                                // One machine for the whole session: it owns the one-finger
+                                // control logic (drag/tap/double/right) and is driven by this
+                                // Unit-keyed handler, which is never torn down — so a long
+                                // stream of taps and drags keeps producing input. Two-finger
+                                // zoom/pan stays here because it needs Compose's gesture math.
+                                val gestures = ControlGestures(
+                                    slop = viewConfiguration.touchSlop,
+                                    longMs = viewConfiguration.longPressTimeoutMillis,
+                                    dblMs = viewConfiguration.doubleTapTimeoutMillis,
+                                )
+                                fun geomNow(): ViewGeom {
                                     val g = geoLive.value
-                                    val ox = g[0]; val oy = g[1]; val dw = g[2]
-                                    val dh = g[3]; val pvx = g[4]; val pvy = g[5]
-                                    if (dw <= 0f || dh <= 0f) return null
-                                    val cx = pvx + (p.x - pan.x - pvx) / zoom
-                                    val cy = pvy + (p.y - pan.y - pvy) / zoom
-                                    val x = (cx - ox) / dw
-                                    val y = (cy - oy) / dh
-                                    if (x < 0f || x > 1f || y < 0f || y > 1f) return null
-                                    return x to y
+                                    return ViewGeom(g[0], g[1], g[2], g[3], g[4], g[5], zoom, pan.x, pan.y)
                                 }
                                 awaitEachGesture {
                                     val first = awaitFirstDown(requireUnconsumed = false)
-                                    val startPos = first.position
-                                    val downTime = first.uptimeMillis
-                                    var multi = false        // ever had ≥2 fingers → no click
-                                    var dragging = false     // one-finger control drag active
+                                    gestures.onDown(first.position.x, first.position.y, first.uptimeMillis)
                                     var accY = 0f; var accX = 0f
-                                    var upTime = downTime
-                                    var lastMoveSent = 0L     // throttle cursor-follow sends
                                     do {
                                         val e = awaitPointerEvent()
                                         val pressed = e.changes.count { it.pressed }
                                         val ctl = controlLive.value
                                         if (pressed >= 2) {
-                                            multi = true
+                                            gestures.onMulti()
                                             val g = geoLive.value
                                             val dispWv = g[2]; val dispHv = g[3]
                                             val pvx = g[4]; val pvy = g[5]
@@ -213,47 +202,20 @@ fun ViewerScreen(
                                                 }
                                             }
                                             e.changes.forEach { it.consume() }
-                                        } else if (pressed == 1 && ctl && !multi) {
-                                            val ch = e.changes.first { it.pressed }
-                                            upTime = ch.uptimeMillis
-                                            if (!dragging && (ch.position - startPos).getDistance() > slop) {
-                                                dragging = true
-                                            }
-                                            if (dragging) {
-                                                // Cursor follows the finger; throttle to ~40/s so a
-                                                // long drag can't flood the link.
-                                                if (ch.uptimeMillis - lastMoveSent >= 25L) {
-                                                    norm(ch.position)?.let { client.ctlMove(it.first, it.second) }
-                                                    lastMoveSent = ch.uptimeMillis
-                                                }
-                                                ch.consume()
-                                            }
                                         } else if (pressed == 1) {
-                                            upTime = e.changes.first { it.pressed }.uptimeMillis
+                                            val ch = e.changes.first { it.pressed }
+                                            val mv = gestures.onMove(
+                                                ch.position.x, ch.position.y, ch.uptimeMillis, ctl, geomNow(),
+                                            )
+                                            if (mv != null) client.ctlMove(mv.x, mv.y)
+                                            if (gestures.dragging) ch.consume()
                                         }
                                     } while (e.changes.any { it.pressed })
 
-                                    // Finger(s) lifted. A clean single-finger press (no second
-                                    // finger, no drag) is a click / double-click / right-click.
-                                    if (controlLive.value && !multi && !dragging) {
-                                        val held = upTime - downTime
-                                        val nm = norm(startPos)
-                                        if (nm != null) {
-                                            if (held >= longMs) {
-                                                client.ctlClick(nm.first, nm.second, "right")
-                                                lastTap.value = 0L to Offset.Zero
-                                            } else {
-                                                val (pt, pp) = lastTap.value
-                                                if (upTime - pt <= dblMs &&
-                                                    (startPos - pp).getDistance() < slop * 4) {
-                                                    client.ctlDouble(nm.first, nm.second)
-                                                    lastTap.value = 0L to Offset.Zero
-                                                } else {
-                                                    client.ctlClick(nm.first, nm.second)
-                                                    lastTap.value = upTime to startPos
-                                                }
-                                            }
-                                        }
+                                    when (val act = gestures.onUp(controlLive.value, geomNow())) {
+                                        is TouchAction.Click -> client.ctlClick(act.x, act.y, act.button)
+                                        is TouchAction.Double -> client.ctlDouble(act.x, act.y)
+                                        is TouchAction.Move, null -> {}
                                     }
                                 }
                             },
