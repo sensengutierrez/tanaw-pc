@@ -127,17 +127,14 @@ fun ViewerScreen(
 
                     val pivotX = bw / 2f; val pivotY = bh / 2f
 
-                    // Map a touch point (box/screen space) to a 0..1 screen coordinate,
-                    // undoing the current zoom and pan first.
-                    fun toNorm(p: Offset): Pair<Float, Float>? {
-                        if (dispW <= 0f || dispH <= 0f) return null
-                        val cx = pivotX + (p.x - pan.x - pivotX) / zoom
-                        val cy = pivotY + (p.y - pan.y - pivotY) / zoom
-                        val x = (cx - offX) / dispW
-                        val y = (cy - offY) / dispH
-                        if (x < 0f || x > 1f || y < 0f || y > 1f) return null
-                        return x to y
-                    }
+                    // Live geometry + control flag, read fresh inside the gesture handler.
+                    // The handler is keyed on Unit (so it is never torn down mid-gesture —
+                    // tearing it down was why control used to die after the first touch);
+                    // these updated-state holders feed it the current values instead.
+                    val geoLive = rememberUpdatedState(
+                        floatArrayOf(offX, offY, dispW, dispH, pivotX, pivotY),
+                    )
+                    val controlLive = rememberUpdatedState(controlOn)
 
                     Image(
                         bitmap = bmp.asImageBitmap(),
@@ -154,11 +151,25 @@ fun ViewerScreen(
                     // on) drags the PC cursor and taps click.
                     Box(
                         Modifier.fillMaxSize()
-                            .pointerInput(controlOn, dispW, dispH) {
+                            .pointerInput(Unit) {
                                 val slop = viewConfiguration.touchSlop
                                 val longMs = viewConfiguration.longPressTimeoutMillis
                                 val dblMs = viewConfiguration.doubleTapTimeoutMillis
                                 val step = 18f
+                                // Turn a box/screen point into a 0..1 screen coordinate,
+                                // undoing the current zoom/pan — reads live geometry each time.
+                                fun norm(p: Offset): Pair<Float, Float>? {
+                                    val g = geoLive.value
+                                    val ox = g[0]; val oy = g[1]; val dw = g[2]
+                                    val dh = g[3]; val pvx = g[4]; val pvy = g[5]
+                                    if (dw <= 0f || dh <= 0f) return null
+                                    val cx = pvx + (p.x - pan.x - pvx) / zoom
+                                    val cy = pvy + (p.y - pan.y - pvy) / zoom
+                                    val x = (cx - ox) / dw
+                                    val y = (cy - oy) / dh
+                                    if (x < 0f || x > 1f || y < 0f || y > 1f) return null
+                                    return x to y
+                                }
                                 awaitEachGesture {
                                     val first = awaitFirstDown(requireUnconsumed = false)
                                     val startPos = first.position
@@ -166,13 +177,17 @@ fun ViewerScreen(
                                     var multi = false        // ever had ≥2 fingers → no click
                                     var dragging = false     // one-finger control drag active
                                     var accY = 0f; var accX = 0f
-                                    var lastPos = startPos
                                     var upTime = downTime
+                                    var lastMoveSent = 0L     // throttle cursor-follow sends
                                     do {
                                         val e = awaitPointerEvent()
                                         val pressed = e.changes.count { it.pressed }
+                                        val ctl = controlLive.value
                                         if (pressed >= 2) {
                                             multi = true
+                                            val g = geoLive.value
+                                            val dispWv = g[2]; val dispHv = g[3]
+                                            val pvx = g[4]; val pvy = g[5]
                                             val centroid = e.calculateCentroid(useCurrent = true)
                                             val zc = e.calculateZoom(); val pc = e.calculatePan()
                                             val z0 = zoom
@@ -180,16 +195,16 @@ fun ViewerScreen(
                                             if (z1 > 1f && centroid != Offset.Unspecified) {
                                                 // Zoom toward the pinch point, then apply the pan drag.
                                                 val r = z1 / z0
-                                                val nx = centroid.x - pivotX - r * (centroid.x - pan.x - pivotX) + pc.x
-                                                val ny = centroid.y - pivotY - r * (centroid.y - pan.y - pivotY) + pc.y
-                                                val maxX = dispW * (z1 - 1f) / 2f
-                                                val maxY = dispH * (z1 - 1f) / 2f
+                                                val nx = centroid.x - pvx - r * (centroid.x - pan.x - pvx) + pc.x
+                                                val ny = centroid.y - pvy - r * (centroid.y - pan.y - pvy) + pc.y
+                                                val maxX = dispWv * (z1 - 1f) / 2f
+                                                val maxY = dispHv * (z1 - 1f) / 2f
                                                 pan = Offset(nx.coerceIn(-maxX, maxX), ny.coerceIn(-maxY, maxY))
                                                 zoom = z1
                                             } else {
                                                 // Back to fit; a two-finger drag here scrolls the PC.
                                                 zoom = 1f; pan = Offset.Zero
-                                                if (controlOn) {
+                                                if (ctl) {
                                                     accY += pc.y; accX += pc.x
                                                     while (accY >= step) { client.ctlScroll(120); accY -= step }
                                                     while (accY <= -step) { client.ctlScroll(-120); accY += step }
@@ -198,41 +213,43 @@ fun ViewerScreen(
                                                 }
                                             }
                                             e.changes.forEach { it.consume() }
-                                        } else if (pressed == 1 && controlOn && !multi) {
+                                        } else if (pressed == 1 && ctl && !multi) {
                                             val ch = e.changes.first { it.pressed }
-                                            lastPos = ch.position
                                             upTime = ch.uptimeMillis
                                             if (!dragging && (ch.position - startPos).getDistance() > slop) {
                                                 dragging = true
                                             }
                                             if (dragging) {
-                                                // Cursor follows the finger so a click lands where you point.
-                                                toNorm(ch.position)?.let { client.ctlMove(it.first, it.second) }
+                                                // Cursor follows the finger; throttle to ~40/s so a
+                                                // long drag can't flood the link.
+                                                if (ch.uptimeMillis - lastMoveSent >= 25L) {
+                                                    norm(ch.position)?.let { client.ctlMove(it.first, it.second) }
+                                                    lastMoveSent = ch.uptimeMillis
+                                                }
                                                 ch.consume()
                                             }
                                         } else if (pressed == 1) {
-                                            lastPos = e.changes.first { it.pressed }.position
                                             upTime = e.changes.first { it.pressed }.uptimeMillis
                                         }
                                     } while (e.changes.any { it.pressed })
 
                                     // Finger(s) lifted. A clean single-finger press (no second
                                     // finger, no drag) is a click / double-click / right-click.
-                                    if (controlOn && !multi && !dragging) {
+                                    if (controlLive.value && !multi && !dragging) {
                                         val held = upTime - downTime
-                                        val norm = toNorm(startPos)
-                                        if (norm != null) {
+                                        val nm = norm(startPos)
+                                        if (nm != null) {
                                             if (held >= longMs) {
-                                                client.ctlClick(norm.first, norm.second, "right")
+                                                client.ctlClick(nm.first, nm.second, "right")
                                                 lastTap.value = 0L to Offset.Zero
                                             } else {
                                                 val (pt, pp) = lastTap.value
                                                 if (upTime - pt <= dblMs &&
                                                     (startPos - pp).getDistance() < slop * 4) {
-                                                    client.ctlDouble(norm.first, norm.second)
+                                                    client.ctlDouble(nm.first, nm.second)
                                                     lastTap.value = 0L to Offset.Zero
                                                 } else {
-                                                    client.ctlClick(norm.first, norm.second)
+                                                    client.ctlClick(nm.first, nm.second)
                                                     lastTap.value = upTime to startPos
                                                 }
                                             }

@@ -162,16 +162,8 @@ func applyInput(m map[string]any, bounds image.Rectangle) {
 	a, _ := m["a"].(string)
 	fx := func(k string) (float64, bool) { v, ok := m[k].(float64); return v, ok }
 	pt := func() (int32, int32, bool) {
-		x, okx := fx("x")
-		y, oky := fx("y")
-		if !okx || !oky {
-			return 0, 0, false
-		}
-		x = clampF(x, 0, 1)
-		y = clampF(y, 0, 1)
-		px := bounds.Min.X + int(x*float64(bounds.Dx()))
-		py := bounds.Min.Y + int(y*float64(bounds.Dy()))
-		return int32(px), int32(py), true
+		px, py, ok := inputPoint(m, bounds)
+		return int32(px), int32(py), ok
 	}
 	moveTo := func() {
 		if px, py, ok := pt(); ok {
@@ -254,14 +246,4 @@ func applyInput(m map[string]any, bounds image.Rectangle) {
 		}
 		sendInputs(ins)
 	}
-}
-
-func clampF(v, lo, hi float64) float64 {
-	if v < lo {
-		return lo
-	}
-	if v > hi {
-		return hi
-	}
-	return v
 }
