@@ -21,13 +21,40 @@ class ControlGesturesTest {
 
     private fun machine() = ControlGestures(slop = 10f, longMs = 500L, dblMs = 300L, moveThrottleMs = 25L)
 
-    /** A tap (down then up, no movement) is a left click at that point. */
+    /** A press immediately moves the PC cursor to the press point (so aiming on a
+     *  small screen is not blind), then a tap left-clicks there. */
     @Test
     fun singleTapClicks() {
         val m = machine()
-        m.onDown(250f, 750f, 0L)
+        val down = m.onDown(250f, 750f, 0L, controlOn = true, geom = geom())
+        assertEquals("press should move the cursor to the touch point", TouchAction.Move(0.25f, 0.75f), down)
         val act = m.onUp(controlOn = true, geom = geom())
         assertEquals(TouchAction.Click(0.25f, 0.75f, "left"), act)
+    }
+
+    /** With control off, a press moves nothing. */
+    @Test
+    fun pressWithControlOffMovesNothing() {
+        val m = machine()
+        assertNull(m.onDown(250f, 750f, 0L, controlOn = false, geom = geom()))
+    }
+
+    /** A press outside the displayed screen (the black letterbox area) moves nothing. */
+    @Test
+    fun pressOutsideScreenMovesNothing() {
+        val m = machine()
+        // Screen 800x450 letterboxed in a 1000x1000 viewport (offY = 275): a touch
+        // at y=50 is in the top black bar.
+        val letter = ViewGeom(
+            offX = 100f, offY = 275f, dispW = 800f, dispH = 450f,
+            pivotX = 500f, pivotY = 500f, zoom = 1f, panX = 0f, panY = 0f,
+        )
+        assertNull(m.onDown(500f, 50f, 0L, controlOn = true, geom = letter))
+        // ...but a touch inside the image maps correctly.
+        val inside = m.onDown(500f, 500f, 0L, controlOn = true, geom = letter)
+        inside as TouchAction.Move
+        assertEquals(0.5f, inside.x, 1e-4f)   // (500 - 100) / 800
+        assertEquals(0.5f, inside.y, 1e-4f)   // (500 - 275) / 450
     }
 
     /** The exact regression: tap, drag, tap, drag… in a row — every gesture fires. */
@@ -41,13 +68,13 @@ class ControlGesturesTest {
             if (i % 2 == 0) {
                 // A tap — it fires input whether the machine reads it as a single
                 // or (when close to the previous tap) a double click.
-                m.onDown(100f + i, 100f + i, t); t += 5
+                m.onDown(100f + i, 100f + i, t, true, geom()); t += 5
                 val a = m.onUp(true, geom())
                 assertTrue("gesture $i should produce a click", a is TouchAction.Click || a is TouchAction.Double)
                 clicks++
             } else {
                 // A drag across the screen — several moves.
-                m.onDown(100f, 100f, t); t += 5
+                m.onDown(100f, 100f, t, true, geom()); t += 5
                 var sawMove = false
                 for (step in 1..8) {
                     val x = 100f + step * 60f
@@ -67,7 +94,7 @@ class ControlGesturesTest {
     @Test
     fun geometryChangeDuringDragKeepsMoving() {
         val m = machine()
-        m.onDown(500f, 500f, 0L)
+        m.onDown(500f, 500f, 0L, true, geom())
         // First move under the original 1000-wide geometry (full-viewport frame).
         val a = m.onMove(600f, 500f, 30L, true, geom(dispW = 1000f))
         assertEquals(TouchAction.Move(0.6f, 0.5f), a)
@@ -89,9 +116,9 @@ class ControlGesturesTest {
     @Test
     fun doubleTap() {
         val m = machine()
-        m.onDown(400f, 400f, 0L)
+        m.onDown(400f, 400f, 0L, true, geom())
         assertTrue(m.onUp(true, geom()) is TouchAction.Click) // first tap: single click
-        m.onDown(401f, 401f, 100L)                            // within 300ms, near same spot
+        m.onDown(401f, 401f, 100L, true, geom())              // within 300ms, near same spot
         val act = m.onUp(true, geom())
         assertTrue("second quick tap is a double-click", act is TouchAction.Double)
     }
@@ -100,7 +127,7 @@ class ControlGesturesTest {
     @Test
     fun longPressRightClicks() {
         val m = machine()
-        m.onDown(300f, 300f, 0L)
+        m.onDown(300f, 300f, 0L, true, geom())
         // No movement; release after the long-press timeout.
         val a = m.onMove(300f, 300f, 600L, true, geom()) // same spot, past longMs; not a drag
         assertNull("no drag on a still finger", a)
@@ -112,7 +139,7 @@ class ControlGesturesTest {
     @Test
     fun pinchDoesNotClick() {
         val m = machine()
-        m.onDown(500f, 500f, 0L)
+        m.onDown(500f, 500f, 0L, true, geom())
         m.onMulti()
         assertNull("multi-touch gesture must not click", m.onUp(true, geom()))
     }
@@ -121,19 +148,20 @@ class ControlGesturesTest {
     @Test
     fun controlOffSendsNothing() {
         val m = machine()
-        m.onDown(500f, 500f, 0L)
+        m.onDown(500f, 500f, 0L, false, geom())
         assertNull(m.onMove(700f, 500f, 30L, false, geom()))
         assertNull(m.onUp(false, geom()))
     }
 
-    /** The move throttle drops sends that are too close together but keeps the rest. */
+    /** The move throttle drops sends that are too close together but keeps the rest.
+     *  The press itself counts as the first send (it moves the cursor to the touch
+     *  point), so the next move right after it is throttled. */
     @Test
     fun moveThrottle() {
         val m = machine()
-        m.onDown(100f, 500f, 0L)
-        // Cross slop first.
-        assertTrue(m.onMove(200f, 500f, 0L, true, geom()) is TouchAction.Move)
-        assertNull("too soon after the last send", m.onMove(260f, 500f, 10L, true, geom()))
+        assertTrue("press moves the cursor", m.onDown(100f, 500f, 0L, true, geom()) is TouchAction.Move)
+        // Cross slop, but too soon after the press-move.
+        assertNull("too soon after the last send", m.onMove(200f, 500f, 10L, true, geom()))
         assertTrue("far enough apart", m.onMove(300f, 500f, 30L, true, geom()) is TouchAction.Move)
     }
 }
