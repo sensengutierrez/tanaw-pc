@@ -1,0 +1,16 @@
+<!-- Status-bar icon: a white silhouette of the TanawPC mark (eye with a
+     play-triangle pupil). Notification icons must be a flat white shape. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Eye outline. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,5C6.5,5 2.5,9.5 1,12c1.5,2.5 5.5,7 11,7s9.5,-4.5 11,-7C21.5,9.5 17.5,5 12,5zM12,17c-4,0 -7.2,-3.1 -8.8,-5C4.8,10.1 8,7 12,7s7.2,3.1 8.8,5C19.2,13.9 16,17 12,17z" />
+    <!-- Play-triangle pupil. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M10,8.8l0,6.4l5,-3.2z" />
+</vector>
