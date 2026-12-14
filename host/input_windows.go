@@ -4,6 +4,7 @@ package main
 
 import (
 	"image"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 
@@ -165,17 +166,33 @@ func applyInput(m map[string]any, bounds image.Rectangle) {
 		px, py, ok := inputPoint(m, bounds)
 		return int32(px), int32(py), ok
 	}
-	moveTo := func() {
+	// absPt turns the message's 0..1 point into the 0..65535 virtual-desktop
+	// coordinate SendInput wants.
+	absPt := func() (int32, int32, bool) {
 		if px, py, ok := pt(); ok {
 			ax, ay := absXY(px, py)
-			sendInputs([]rawInput{mouseEvent(meMove|meAbsolute|meVirtualDesk, ax, ay, 0)})
+			return ax, ay, true
 		}
+		return 0, 0, false
 	}
+	const moveAbs = meMove | meAbsolute | meVirtualDesk
 	switch a {
 	case "move":
-		moveTo()
+		if ax, ay, ok := absPt(); ok {
+			sendInputs([]rawInput{mouseEvent(moveAbs, ax, ay, 0)})
+		}
 	case "down", "up", "click", "double":
-		moveTo()
+		// Every button event carries the absolute position with MOVE|ABSOLUTE, so
+		// Windows positions the cursor AND presses atomically — the earlier design
+		// moved in one SendInput then pressed with dx=dy=0 in another, which on the
+		// real PC left the click landing at a stale spot or being dropped (cursor
+		// moved but nothing clicked). Press and release go in separate SendInput
+		// calls so they get distinct timestamps, and a short gap lets the target
+		// app register a real click.
+		ax, ay, ok := absPt()
+		if !ok {
+			return
+		}
 		dn, up := meLeftDown, meLeftUp
 		switch s, _ := m["b"].(string); s {
 		case "right":
@@ -183,16 +200,25 @@ func applyInput(m map[string]any, bounds image.Rectangle) {
 		case "middle":
 			dn, up = meMiddleDown, meMiddleUp
 		}
+		press := func() { sendInputs([]rawInput{mouseEvent(moveAbs|uint32(dn), ax, ay, 0)}) }
+		release := func() { sendInputs([]rawInput{mouseEvent(moveAbs|uint32(up), ax, ay, 0)}) }
 		switch a {
 		case "down":
-			sendInputs([]rawInput{mouseEvent(uint32(dn), 0, 0, 0)})
+			press()
 		case "up":
-			sendInputs([]rawInput{mouseEvent(uint32(up), 0, 0, 0)})
+			release()
 		case "click":
-			sendInputs([]rawInput{mouseEvent(uint32(dn), 0, 0, 0), mouseEvent(uint32(up), 0, 0, 0)})
+			press()
+			time.Sleep(20 * time.Millisecond)
+			release()
 		case "double":
-			e := []rawInput{mouseEvent(uint32(dn), 0, 0, 0), mouseEvent(uint32(up), 0, 0, 0)}
-			sendInputs(append(e, e...))
+			press()
+			time.Sleep(20 * time.Millisecond)
+			release()
+			time.Sleep(40 * time.Millisecond)
+			press()
+			time.Sleep(20 * time.Millisecond)
+			release()
 		}
 	case "scroll":
 		var ins []rawInput
