@@ -69,13 +69,24 @@ class ControlGestures(
     private var lastTapX = 0f
     private var lastTapY = 0f
 
-    /** First finger down — start a fresh gesture. */
-    fun onDown(x: Float, y: Float, t: Long) {
+    /**
+     * First finger down — start a fresh gesture. When control is on, this also
+     * returns a [TouchAction.Move] to the press point so the PC cursor jumps to
+     * exactly where the finger landed BEFORE any click. On a small phone screen
+     * that is what makes absolute tapping usable: you see the cursor arrive where
+     * you pressed, then the tap clicks there. Returns null when control is off or
+     * the press is outside the displayed screen.
+     */
+    fun onDown(x: Float, y: Float, t: Long, controlOn: Boolean, geom: ViewGeom): TouchAction.Move? {
         startX = x; startY = y
         downT = t; upT = t
         multi = false
         dragging = false
         lastMoveSent = Long.MIN_VALUE
+        if (!controlOn) return null
+        val n = geom.toNorm(x, y) ?: return null
+        lastMoveSent = t
+        return TouchAction.Move(n.first, n.second)
     }
 
     /** A second finger appeared: this gesture is a pinch, not a click/drag. */
@@ -113,8 +124,11 @@ class ControlGestures(
             lastTapT = Long.MIN_VALUE / 2
             return TouchAction.Click(n.first, n.second, "right")
         }
+        // Keep the double-tap distance tight: on a small, letterboxed screen a
+        // generous radius turned two deliberate clicks on nearby buttons into one
+        // accidental double-click.
         val isDouble = upT - lastTapT <= dblMs &&
-            hypot((startX - lastTapX).toDouble(), (startY - lastTapY).toDouble()) < slop * 4
+            hypot((startX - lastTapX).toDouble(), (startY - lastTapY).toDouble()) < slop * 2
         return if (isDouble) {
             lastTapT = Long.MIN_VALUE / 2
             TouchAction.Double(n.first, n.second)

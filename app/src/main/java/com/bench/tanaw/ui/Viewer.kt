@@ -1,6 +1,8 @@
 package com.bench.tanaw.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -108,6 +110,11 @@ fun ViewerScreen(
     var zoom by remember { mutableStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
 
+    // Where the finger is touching right now (viewport pixels) while controlling —
+    // drawn as an instant local ring so aiming on a small screen has immediate
+    // feedback, without waiting for the network round-trip to move the PC cursor.
+    var touchPt by remember { mutableStateOf<Offset?>(null) }
+
     // The "remote control on" hint shows briefly when control turns on, then hides
     // itself so it doesn't sit over the screen.
     var showHint by remember { mutableStateOf(false) }
@@ -174,7 +181,14 @@ fun ViewerScreen(
                                 }
                                 awaitEachGesture {
                                     val first = awaitFirstDown(requireUnconsumed = false)
-                                    gestures.onDown(first.position.x, first.position.y, first.uptimeMillis)
+                                    val downMv = gestures.onDown(
+                                        first.position.x, first.position.y, first.uptimeMillis,
+                                        controlLive.value, geomNow(),
+                                    )
+                                    if (downMv != null) {
+                                        client.ctlMove(downMv.x, downMv.y)
+                                        touchPt = Offset(first.position.x, first.position.y)
+                                    }
                                     var accY = 0f; var accX = 0f
                                     do {
                                         val e = awaitPointerEvent()
@@ -216,6 +230,7 @@ fun ViewerScreen(
                                                 ch.position.x, ch.position.y, ch.uptimeMillis, ctl, geomNow(),
                                             )
                                             if (mv != null) client.ctlMove(mv.x, mv.y)
+                                            if (ctl && gestures.dragging) touchPt = Offset(ch.position.x, ch.position.y)
                                             if (gestures.dragging) ch.consume()
                                         }
                                     } while (e.changes.any { it.pressed })
@@ -225,9 +240,20 @@ fun ViewerScreen(
                                         is TouchAction.Double -> client.ctlDouble(act.x, act.y)
                                         is TouchAction.Move, null -> {}
                                     }
+                                    touchPt = null
                                 }
                             },
                     )
+
+                    // Instant local touch ring: shows exactly where the press maps,
+                    // so tapping a small target no longer feels blind.
+                    val tp = touchPt
+                    if (controlOn && tp != null) {
+                        Canvas(Modifier.fillMaxSize()) {
+                            drawCircle(Color(0xCC2563EB), radius = 26f, center = tp, style = Stroke(width = 4f))
+                            drawCircle(Color(0x552563EB), radius = 7f, center = tp)
+                        }
+                    }
                 }
             }
             // Floating webcam view from the PC, shown while the camera is on.
