@@ -30,6 +30,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.bench.tanaw.data.Device
+import com.bench.tanaw.net.AppItem
 import com.bench.tanaw.net.AudioPlayer
 import com.bench.tanaw.net.ConnState
 import com.bench.tanaw.net.Quality
@@ -88,6 +89,7 @@ fun ViewerScreen(
     var controlOn by remember { mutableStateOf(false) }
     var keyboardOn by remember { mutableStateOf(false) }
     var showChat by remember { mutableStateOf(false) }
+    var showApps by remember { mutableStateOf(false) }
     // Manual rotate: 0 = follow the phone / auto-rotate, 1 = landscape, 2 = portrait.
     var orient by remember { mutableStateOf(0) }
     LaunchedEffect(orient) {
@@ -338,6 +340,9 @@ fun ViewerScreen(
                     }))
                 }
                 add(BarAction("chat", tr("Chat", "Chat"), Icons.Default.Chat, Color(0xFFA855F7), onClick = { showChat = true }))
+                if (client.appsSupported) add(BarAction("apps", tr("Mga App", "Apps"), Icons.Default.Apps, Color(0xFF8B5CF6), onClick = {
+                    client.requestApps(); showApps = true
+                }))
                 add(BarAction("screenshot", tr("Screenshot", "Screenshot"), Icons.Default.PhotoCamera, Color(0xFFEC4899), onClick = {
                     val b = client.frame
                     val ok = b != null && saveScreenshot(context, b)
@@ -358,6 +363,70 @@ fun ViewerScreen(
             },
         )
     }
+
+    if (showApps) {
+        AppsDialog(
+            apps = client.apps,
+            onRefresh = { client.requestApps() },
+            onKill = { client.killApp(it) },
+            onDismiss = { showApps = false },
+        )
+    }
+}
+
+@Composable
+private fun AppsDialog(
+    apps: List<AppItem>,
+    onRefresh: () -> Unit,
+    onKill: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    // Refresh the list a moment after opening in case it arrives late.
+    LaunchedEffect(Unit) { onRefresh() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("Mga bukas na app sa PC", "Open apps on the PC")) },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                Text(
+                    tr("I-tap ang X para isara ang app sa PC.", "Tap X to close an app on the PC."),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                if (apps.isEmpty()) {
+                    Text(tr("Walang nakitang app.", "No apps found."), style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                    ) {
+                        for (app in apps) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        app.title.ifBlank { app.proc }, maxLines = 1,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    if (app.proc.isNotBlank()) Text(
+                                        app.proc, maxLines = 1,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                IconButton(onClick = { onKill(app.pid) }) {
+                                    Icon(Icons.Default.Close, tr("Isara", "Close"), tint = Color(0xFFEF4444))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onRefresh) { Text(tr("I-refresh", "Refresh")) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Isara", "Close")) } },
+    )
 }
 
 @Composable

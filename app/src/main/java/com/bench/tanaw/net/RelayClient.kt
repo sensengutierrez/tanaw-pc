@@ -20,6 +20,9 @@ import java.util.concurrent.TimeUnit
 
 enum class ConnState { Connecting, HostOffline, Authenticating, WrongPassword, Locked, Streaming, Error }
 
+/** One app (visible window) running on the watched PC. */
+data class AppItem(val pid: Int, val title: String, val proc: String)
+
 /** Video quality presets, matching the web viewer. */
 enum class Quality(val label: String, val w: Int, val q: Int, val fps: Int, val ar: Int, val ach: Int) {
     Low("Mababa (tipid data)", 960, 45, 4, 16000, 1),
@@ -78,6 +81,11 @@ class RelayClient(
     var micFilterSupported by mutableStateOf(false)
         private set
     var micFilterOn by mutableStateOf(true)
+        private set
+    // PC task manager: the PC can list its open apps and close one.
+    var appsSupported by mutableStateOf(false)
+        private set
+    var apps by mutableStateOf<List<AppItem>>(emptyList())
         private set
     var camFrame by mutableStateOf<Bitmap?>(null)
         private set
@@ -139,6 +147,16 @@ class RelayClient(
 
     fun ctlText(s: String) = control(JSONObject().put("a", "text").put("s", s))
 
+    /** Ask the PC for its current list of open apps. */
+    fun requestApps() {
+        if (authed) send(JSONObject().put("t", "apps"))
+    }
+
+    /** Close an app on the PC by its process id. The PC replies with a fresh list. */
+    fun killApp(pid: Int) {
+        if (authed && pid > 0) send(JSONObject().put("t", "killapp").put("pid", pid))
+    }
+
     /** Send a chat message that pops up on the PC being viewed. */
     fun sendChat(msg: String) {
         if (authed && msg.isNotBlank()) send(JSONObject().put("t", "chat").put("msg", msg))
@@ -196,10 +214,12 @@ class RelayClient(
                     val hasCam = info?.optBoolean("cam", false) ?: false
                     val hasMic = info?.optBoolean("mic", false) ?: false
                     val hasMicFilter = info?.optBoolean("micfilter", false) ?: false
+                    val hasApps = info?.optBoolean("apps", false) ?: false
                     main.post {
                         monitors = mons; controlSupported = control
                         camAvailable = hasCam; micAvailable = hasMic
                         micFilterSupported = hasMicFilter
+                        appsSupported = hasApps
                         state = ConnState.Streaming; note = null
                         onConnected(name, mons, control)
                     }
@@ -209,6 +229,17 @@ class RelayClient(
                     authed = false
                     val locked = m.optString("reason") == "locked"
                     main.post { state = if (locked) ConnState.Locked else ConnState.WrongPassword }
+                }
+                "applist" -> {
+                    val arr = m.optJSONArray("apps")
+                    val list = ArrayList<AppItem>()
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            list.add(AppItem(o.optInt("pid"), o.optString("title"), o.optString("proc")))
+                        }
+                    }
+                    main.post { apps = list }
                 }
                 "note" -> main.post { note = m.optString("msg") }
             }
