@@ -100,9 +100,6 @@ fun ViewerScreen(
     var zoom by remember { mutableStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
 
-    // Double-tap tracking for remote control (a tap close in time + place = double-click).
-    val lastTap = remember { mutableStateOf(0L to Offset.Zero) }
-
     // The "remote control on" hint shows briefly when control turns on, then hides
     // itself so it doesn't sit over the screen.
     var showHint by remember { mutableStateOf(false) }
@@ -127,17 +124,14 @@ fun ViewerScreen(
 
                     val pivotX = bw / 2f; val pivotY = bh / 2f
 
-                    // Map a touch point (box/screen space) to a 0..1 screen coordinate,
-                    // undoing the current zoom and pan first.
-                    fun toNorm(p: Offset): Pair<Float, Float>? {
-                        if (dispW <= 0f || dispH <= 0f) return null
-                        val cx = pivotX + (p.x - pan.x - pivotX) / zoom
-                        val cy = pivotY + (p.y - pan.y - pivotY) / zoom
-                        val x = (cx - offX) / dispW
-                        val y = (cy - offY) / dispH
-                        if (x < 0f || x > 1f || y < 0f || y > 1f) return null
-                        return x to y
-                    }
+                    // Live geometry + control flag, read fresh inside the gesture handler.
+                    // The handler is keyed on Unit (so it is never torn down mid-gesture —
+                    // tearing it down was why control used to die after the first touch);
+                    // these updated-state holders feed it the current values instead.
+                    val geoLive = rememberUpdatedState(
+                        floatArrayOf(offX, offY, dispW, dispH, pivotX, pivotY),
+                    )
+                    val controlLive = rememberUpdatedState(controlOn)
 
                     Image(
                         bitmap = bmp.asImageBitmap(),
@@ -154,25 +148,35 @@ fun ViewerScreen(
                     // on) drags the PC cursor and taps click.
                     Box(
                         Modifier.fillMaxSize()
-                            .pointerInput(controlOn, dispW, dispH) {
-                                val slop = viewConfiguration.touchSlop
-                                val longMs = viewConfiguration.longPressTimeoutMillis
-                                val dblMs = viewConfiguration.doubleTapTimeoutMillis
+                            .pointerInput(Unit) {
                                 val step = 18f
+                                // One machine for the whole session: it owns the one-finger
+                                // control logic (drag/tap/double/right) and is driven by this
+                                // Unit-keyed handler, which is never torn down — so a long
+                                // stream of taps and drags keeps producing input. Two-finger
+                                // zoom/pan stays here because it needs Compose's gesture math.
+                                val gestures = ControlGestures(
+                                    slop = viewConfiguration.touchSlop,
+                                    longMs = viewConfiguration.longPressTimeoutMillis,
+                                    dblMs = viewConfiguration.doubleTapTimeoutMillis,
+                                )
+                                fun geomNow(): ViewGeom {
+                                    val g = geoLive.value
+                                    return ViewGeom(g[0], g[1], g[2], g[3], g[4], g[5], zoom, pan.x, pan.y)
+                                }
                                 awaitEachGesture {
                                     val first = awaitFirstDown(requireUnconsumed = false)
-                                    val startPos = first.position
-                                    val downTime = first.uptimeMillis
-                                    var multi = false        // ever had ≥2 fingers → no click
-                                    var dragging = false     // one-finger control drag active
+                                    gestures.onDown(first.position.x, first.position.y, first.uptimeMillis)
                                     var accY = 0f; var accX = 0f
-                                    var lastPos = startPos
-                                    var upTime = downTime
                                     do {
                                         val e = awaitPointerEvent()
                                         val pressed = e.changes.count { it.pressed }
+                                        val ctl = controlLive.value
                                         if (pressed >= 2) {
-                                            multi = true
+                                            gestures.onMulti()
+                                            val g = geoLive.value
+                                            val dispWv = g[2]; val dispHv = g[3]
+                                            val pvx = g[4]; val pvy = g[5]
                                             val centroid = e.calculateCentroid(useCurrent = true)
                                             val zc = e.calculateZoom(); val pc = e.calculatePan()
                                             val z0 = zoom
@@ -180,16 +184,16 @@ fun ViewerScreen(
                                             if (z1 > 1f && centroid != Offset.Unspecified) {
                                                 // Zoom toward the pinch point, then apply the pan drag.
                                                 val r = z1 / z0
-                                                val nx = centroid.x - pivotX - r * (centroid.x - pan.x - pivotX) + pc.x
-                                                val ny = centroid.y - pivotY - r * (centroid.y - pan.y - pivotY) + pc.y
-                                                val maxX = dispW * (z1 - 1f) / 2f
-                                                val maxY = dispH * (z1 - 1f) / 2f
+                                                val nx = centroid.x - pvx - r * (centroid.x - pan.x - pvx) + pc.x
+                                                val ny = centroid.y - pvy - r * (centroid.y - pan.y - pvy) + pc.y
+                                                val maxX = dispWv * (z1 - 1f) / 2f
+                                                val maxY = dispHv * (z1 - 1f) / 2f
                                                 pan = Offset(nx.coerceIn(-maxX, maxX), ny.coerceIn(-maxY, maxY))
                                                 zoom = z1
                                             } else {
                                                 // Back to fit; a two-finger drag here scrolls the PC.
                                                 zoom = 1f; pan = Offset.Zero
-                                                if (controlOn) {
+                                                if (ctl) {
                                                     accY += pc.y; accX += pc.x
                                                     while (accY >= step) { client.ctlScroll(120); accY -= step }
                                                     while (accY <= -step) { client.ctlScroll(-120); accY += step }
@@ -198,45 +202,20 @@ fun ViewerScreen(
                                                 }
                                             }
                                             e.changes.forEach { it.consume() }
-                                        } else if (pressed == 1 && controlOn && !multi) {
-                                            val ch = e.changes.first { it.pressed }
-                                            lastPos = ch.position
-                                            upTime = ch.uptimeMillis
-                                            if (!dragging && (ch.position - startPos).getDistance() > slop) {
-                                                dragging = true
-                                            }
-                                            if (dragging) {
-                                                // Cursor follows the finger so a click lands where you point.
-                                                toNorm(ch.position)?.let { client.ctlMove(it.first, it.second) }
-                                                ch.consume()
-                                            }
                                         } else if (pressed == 1) {
-                                            lastPos = e.changes.first { it.pressed }.position
-                                            upTime = e.changes.first { it.pressed }.uptimeMillis
+                                            val ch = e.changes.first { it.pressed }
+                                            val mv = gestures.onMove(
+                                                ch.position.x, ch.position.y, ch.uptimeMillis, ctl, geomNow(),
+                                            )
+                                            if (mv != null) client.ctlMove(mv.x, mv.y)
+                                            if (gestures.dragging) ch.consume()
                                         }
                                     } while (e.changes.any { it.pressed })
 
-                                    // Finger(s) lifted. A clean single-finger press (no second
-                                    // finger, no drag) is a click / double-click / right-click.
-                                    if (controlOn && !multi && !dragging) {
-                                        val held = upTime - downTime
-                                        val norm = toNorm(startPos)
-                                        if (norm != null) {
-                                            if (held >= longMs) {
-                                                client.ctlClick(norm.first, norm.second, "right")
-                                                lastTap.value = 0L to Offset.Zero
-                                            } else {
-                                                val (pt, pp) = lastTap.value
-                                                if (upTime - pt <= dblMs &&
-                                                    (startPos - pp).getDistance() < slop * 4) {
-                                                    client.ctlDouble(norm.first, norm.second)
-                                                    lastTap.value = 0L to Offset.Zero
-                                                } else {
-                                                    client.ctlClick(norm.first, norm.second)
-                                                    lastTap.value = upTime to startPos
-                                                }
-                                            }
-                                        }
+                                    when (val act = gestures.onUp(controlLive.value, geomNow())) {
+                                        is TouchAction.Click -> client.ctlClick(act.x, act.y, act.button)
+                                        is TouchAction.Double -> client.ctlDouble(act.x, act.y)
+                                        is TouchAction.Move, null -> {}
                                     }
                                 }
                             },
