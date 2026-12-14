@@ -8,6 +8,10 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- Installing a downloaded update. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Keep the connection alive (with an ongoing notification) while minimized. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:allowBackup="true"
@@ -44,6 +48,12 @@
             android:screenOrientation="sensorPortrait"
             android:stateNotNeeded="true"
             android:theme="@style/Theme.TanawPC" />
+
+        <!-- Keeps the live PC connection running while the app is minimized. -->
+        <service
+            android:name=".net.ConnectionService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

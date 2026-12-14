@@ -72,8 +72,14 @@ fun ViewerScreen(
     }
     DisposableEffect(client) {
         client.start()
+        // Keep the process (and so the connection) alive with an ongoing
+        // notification while the viewer is open, even if the phone is minimized.
+        com.bench.tanaw.net.ConnectionService.start(context, device.name)
         registerResume { client.resume() }
-        onDispose { client.close() }
+        onDispose {
+            com.bench.tanaw.net.ConnectionService.stop(context)
+            client.close()
+        }
     }
 
     var quality by remember { mutableStateOf(Quality.Mid) }
