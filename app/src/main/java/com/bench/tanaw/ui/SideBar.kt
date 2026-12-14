@@ -39,7 +39,7 @@ class BarAction(
 /** The fixed catalogue of bar items, in their default order. */
 val BAR_DEFAULT_ORDER = listOf(
     "exit", "quality", "monitor", "sound", "control",
-    "keyboard", "rotate", "camera", "mic", "chat", "screenshot",
+    "keyboard", "rotate", "camera", "mic", "micfilter", "chat", "screenshot",
 )
 
 /**
@@ -68,7 +68,11 @@ fun BoxScope.SideBar(actions: List<BarAction>) {
         var showEdit by remember { mutableStateOf(false) }
 
         val byId = actions.associateBy { it.id }
-        val ordered = (Settings.barOrder.ifEmpty { BAR_DEFAULT_ORDER })
+        // Start from the saved order, then append any catalogue buttons it does not
+        // list yet, so buttons added in a new app version still appear.
+        val savedOrder = Settings.barOrder.ifEmpty { BAR_DEFAULT_ORDER }
+        val fullOrder = savedOrder + BAR_DEFAULT_ORDER.filter { it !in savedOrder }
+        val ordered = fullOrder
             .filter { it in byId && it !in Settings.barHidden }
             .mapNotNull { byId[it] }
 
