@@ -322,6 +322,15 @@ fun ViewerScreen(
                 add(BarAction("mic", tr("Mic", "Mic"), if (client.micOn) Icons.Default.Mic else Icons.Default.MicOff, Color(0xFF6366F1), active = client.micOn, activeColor = Color(0xFFEF4444), onClick = {
                     if (client.micAvailable) client.enableMic(!client.micOn) else info(micOff)
                 }))
+                // Voice-only: subtract the PC's own sound from the mic. Shown while the
+                // mic is on and the PC supports it.
+                if (client.micOn && client.micFilterSupported) {
+                    add(BarAction("micfilter", tr("Boses lang", "Voice only"), Icons.Default.GraphicEq, Color(0xFF0EA5E9), active = client.micFilterOn, activeColor = Color(0xFF22C55E), onClick = {
+                        client.enableMicFilter(!client.micFilterOn)
+                        info(if (client.micFilterOn) tr("Boses lang — aalisin ang tugtog ng PC sa mic", "Voice only — the PC's sound is removed from the mic")
+                             else tr("Naka-off ang filter — maririnig lahat ng mic", "Filter off — the mic is unprocessed"))
+                    }))
+                }
                 add(BarAction("chat", tr("Chat", "Chat"), Icons.Default.Chat, Color(0xFFA855F7), onClick = { showChat = true }))
                 add(BarAction("screenshot", tr("Screenshot", "Screenshot"), Icons.Default.PhotoCamera, Color(0xFFEC4899), onClick = {
                     val b = client.frame

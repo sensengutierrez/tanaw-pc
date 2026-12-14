@@ -73,6 +73,12 @@ class RelayClient(
         private set
     var micOn by mutableStateOf(false)
         private set
+    // The PC can subtract its own sound from the mic (voice-only). Supported
+    // whenever the host advertises it; on by default.
+    var micFilterSupported by mutableStateOf(false)
+        private set
+    var micFilterOn by mutableStateOf(true)
+        private set
     var camFrame by mutableStateOf<Bitmap?>(null)
         private set
     var camW = 0; private set
@@ -105,6 +111,11 @@ class RelayClient(
     fun enableMic(on: Boolean) {
         micOn = on
         if (!on) micAudio.release()
+        sendSettings()
+    }
+
+    fun enableMicFilter(on: Boolean) {
+        micFilterOn = on
         sendSettings()
     }
 
@@ -157,7 +168,7 @@ class RelayClient(
             JSONObject()
                 .put("t", "set").put("w", quality.w).put("q", quality.q).put("fps", quality.fps)
                 .put("mon", monitor).put("audio", !audio.muted).put("ar", quality.ar).put("ach", quality.ach)
-                .put("cam", camOn).put("mic", micOn)
+                .put("cam", camOn).put("mic", micOn).put("micfilter", micFilterOn)
                 .put("camw", 640).put("camq", 50).put("camfps", 10)
         )
     }
@@ -184,9 +195,11 @@ class RelayClient(
                     val control = info?.optBoolean("control", false) ?: false
                     val hasCam = info?.optBoolean("cam", false) ?: false
                     val hasMic = info?.optBoolean("mic", false) ?: false
+                    val hasMicFilter = info?.optBoolean("micfilter", false) ?: false
                     main.post {
                         monitors = mons; controlSupported = control
                         camAvailable = hasCam; micAvailable = hasMic
+                        micFilterSupported = hasMicFilter
                         state = ConnState.Streaming; note = null
                         onConnected(name, mons, control)
                     }

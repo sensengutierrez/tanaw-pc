@@ -39,6 +39,8 @@ type Host struct {
 	settings StreamSettings
 	audio    AudioSettings
 	mic      AudioSettings // PC microphone (off until a viewer turns it on)
+	micClean bool          // subtract the PC's own sound from the mic (voice-only)
+	micFilt  *micFilter    // shared reference-based mic suppressor for this session
 	cam      CamSettings   // webcam (off until a viewer turns it on)
 	cur      Status        // authoritative status, so partial updates don't drop fields
 	inflight int           // frames sent but not yet shown by a viewer
@@ -181,6 +183,8 @@ func (h *Host) session(ctx context.Context) error {
 	h.settings = defaultSettings()
 	h.audio = defaultAudio()
 	h.mic = defaultMic()
+	h.micClean = true // voice-only mic on by default; the viewer can turn it off
+	h.micFilt = newMicFilter()
 	h.cam = defaultCam()
 	h.inflight = 0
 	h.mu.Unlock()
@@ -303,6 +307,9 @@ func (h *Host) handle(ctx context.Context, conn *websocket.Conn, m map[string]an
 			}
 			mic.Rate = clampInt(num(m, "micrate", mic.Rate), 8000, 48000)
 			h.mic = mic
+			if on, ok := m["micfilter"].(bool); ok {
+				h.micClean = on
+			}
 			// Webcam: off unless the viewer explicitly turns it on.
 			cam := h.cam
 			if on, ok := m["cam"].(bool); ok {
@@ -405,6 +412,7 @@ func (h *Host) auth(ctx context.Context, conn *websocket.Conn, v, pw string) {
 		"info": map[string]any{
 			"name": cfg.Name, "monitors": monitorCount(h.fake), "version": version, "control": h.controlEnabled(),
 			"cam": h.fake || cameraAvailable(), "mic": h.fake || micAvailable(),
+			"micfilter": true,
 		},
 	})
 	h.emit(func(s *Status) { s.Connected = true; s.Viewers = n })
@@ -488,22 +496,52 @@ func (h *Host) streamLoop(ctx context.Context, conn *websocket.Conn) {
 	}
 }
 
-// audioLoop streams the PC's system sound (speaker loopback).
+// audioLoop streams the PC's system sound (speaker loopback). It also tees the
+// captured audio into the mic suppressor as the reference signal, so the mic
+// path can subtract whatever the PC is playing.
 func (h *Host) audioLoop(ctx context.Context, conn *websocket.Conn) {
 	src := audioSource(systemAudio)
 	if h.fake {
 		src = fakeAudio
+	}
+	if f := h.micFilt; f != nil && !h.fake {
+		inner := src
+		src = func(c context.Context, deliver func([]float32, int, int)) error {
+			return inner(c, func(s []float32, rate, ch int) {
+				f.pushRef(s, rate, ch)
+				deliver(s, rate, ch)
+			})
+		}
 	}
 	h.runAudioSupervisor(ctx, conn, src, 2, "audio",
 		func() AudioSettings { h.mu.Lock(); defer h.mu.Unlock(); return h.audio }, nil)
 }
 
 // micLoop streams the PC microphone. Because the person at the PC is being
-// listened to, it reports its active state so the tray + badge light up.
+// listened to, it reports its active state so the tray + badge light up. When
+// voice-only is on, each mic block is run through the suppressor (which uses the
+// system audio as a reference) before it is encoded.
 func (h *Host) micLoop(ctx context.Context, conn *websocket.Conn) {
 	src := audioSource(micAudio)
 	if h.fake {
 		src = fakeAudio
+	}
+	if f := h.micFilt; f != nil && !h.fake {
+		inner := src
+		src = func(c context.Context, deliver func([]float32, int, int)) error {
+			return inner(c, func(s []float32, rate, ch int) {
+				h.mu.Lock()
+				clean := h.micClean
+				h.mu.Unlock()
+				if clean {
+					if out := f.process(s, rate, ch); len(out) > 0 {
+						deliver(out, aecRate, 1)
+					}
+					return
+				}
+				deliver(s, rate, ch)
+			})
+		}
 	}
 	h.runAudioSupervisor(ctx, conn, src, 4, "mic",
 		func() AudioSettings { h.mu.Lock(); defer h.mu.Unlock(); return h.mic },
