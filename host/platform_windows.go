@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"fyne.io/systray"
@@ -53,20 +54,30 @@ func cursorPos() (int, int, bool) {
 	return int(pt.X), int(pt.Y), r != 0
 }
 
-func singleInstance() (func(), bool) {
+// singleInstance acquires the one-host lock. When waitForRelease is set (the
+// elevated copy started by "Run as administrator"), it retries for a few seconds
+// so the old, non-elevated copy has time to exit and drop the lock.
+func singleInstance(waitForRelease bool) (func(), bool) {
 	name, _ := windows.UTF16PtrFromString(`Local\TanawPC-host`)
-	h, err := windows.CreateMutex(nil, false, name)
-	if err == windows.ERROR_ALREADY_EXISTS {
-		if h != 0 {
-			windows.CloseHandle(h)
+	deadline := time.Now().Add(6 * time.Second)
+	for {
+		h, err := windows.CreateMutex(nil, false, name)
+		if err == windows.ERROR_ALREADY_EXISTS {
+			if h != 0 {
+				windows.CloseHandle(h)
+			}
+			if waitForRelease && time.Now().Before(deadline) {
+				time.Sleep(200 * time.Millisecond)
+				continue
+			}
+			return func() {}, false
 		}
-		return func() {}, false
+		if err != nil {
+			return func() {}, true // can't tell; run anyway
+		}
+		mutexHandle = h
+		return releaseSingleInstance, true
 	}
-	if err != nil {
-		return func() {}, true // can't tell; run anyway
-	}
-	mutexHandle = h
-	return releaseSingleInstance, true
 }
 
 func releaseSingleInstance() {
@@ -224,6 +235,7 @@ func runTray(ctx context.Context, app *App) {
 		langTl := settings.AddSubMenuItemCheckbox("Tagalog", "", curLang == "tl")
 		langEn := settings.AddSubMenuItemCheckbox("English", "", curLang == "en")
 		controlItem := settings.AddSubMenuItemCheckbox("", "", app.host.controlEnabled())
+		adminItem := settings.AddSubMenuItem("", "")
 		autoItem := settings.AddSubMenuItemCheckbox("", "", autostartEnabled())
 		openLogs := systray.AddMenuItem("", "")
 		systray.AddSeparator()
@@ -285,6 +297,17 @@ func runTray(ctx context.Context, app *App) {
 			settings.SetTitle(T("⚙ Mga setting", "⚙ Settings"))
 			controlItem.SetTitle(T("Payagan ang remote control (mouse/keyboard)", "Allow remote control (mouse/keyboard)"))
 			controlItem.SetTooltip(T("Puwedeng kontrolin ng naka-connect na phone ang mouse at keyboard ng PC na ito", "A connected phone can control this PC's mouse and keyboard"))
+			// Admin mode: needed to remote-control apps that run "as administrator";
+			// Windows blocks input from a normal process to an elevated window.
+			if isElevated() {
+				adminItem.SetTitle(T("✓ Tumatakbo bilang Administrator", "✓ Running as Administrator"))
+				adminItem.SetTooltip(T("Kaya nang i-control ang mga app na naka-admin", "Can control apps that run as administrator"))
+				adminItem.Disable()
+			} else {
+				adminItem.SetTitle(T("I-run bilang Administrator (para sa admin apps)", "Run as Administrator (for admin apps)"))
+				adminItem.SetTooltip(T("Kailangan para kontrolin ang app na naka-'Run as administrator'. May isang beses na UAC prompt.", "Needed to control apps that run as administrator. Shows one UAC prompt."))
+				adminItem.Enable()
+			}
 			autoItem.SetTitle(T("Kusang magbukas pag nag-login", "Start automatically on login"))
 			openLogs.SetTitle(T("Buksan ang folder ng log", "Open the log folder"))
 			quit.SetTitle(T("Isara ang TanawPC", "Close TanawPC"))
@@ -358,6 +381,21 @@ func runTray(ctx context.Context, app *App) {
 					} else {
 						controlItem.Uncheck()
 					}
+				case <-adminItem.ClickedCh:
+					if isElevated() {
+						continue // already elevated; nothing to do
+					}
+					if err := relaunchAsAdmin(); err != nil {
+						// User declined UAC, or it failed: stay running as normal.
+						logf("relaunch as admin: %v", err)
+						continue
+					}
+					// The elevated copy is starting; drop our lock and exit so it
+					// can take over.
+					logf("relaunching as administrator")
+					app.cancel()
+					systray.Quit()
+					return
 				case <-autoItem.ClickedCh:
 					on := !autoItem.Checked()
 					if err := setAutostart(on); err != nil {

@@ -14,7 +14,7 @@ import (
 func isConsole() bool                { return true }
 func prepareCapture()                {}
 func cursorPos() (int, int, bool)    { return 0, 0, false }
-func singleInstance() (func(), bool) { return func() {}, true }
+func singleInstance(waitForRelease bool) (func(), bool) { return func() {}, true }
 func releaseSingleInstance()         {}
 func installIfNeeded() (bool, error) { return false, nil }
 func setAutostart(on bool) error     { return nil }

@@ -49,6 +49,7 @@ func main() {
 	showVersion := flag.Bool("version", false, "print version")
 	flag.Bool("updated", false, "set after an auto-update restart")
 	flag.Bool("autostart", false, "set when Windows starts us at login")
+	relaunchAdmin := flag.Bool("relaunch-admin", false, "set when restarted elevated via the tray")
 	flag.Parse()
 
 	if *showVersion {
@@ -75,7 +76,7 @@ func main() {
 		}
 	}
 
-	release, ok := singleInstance()
+	release, ok := singleInstance(*relaunchAdmin)
 	if !ok {
 		logf("another TanawPC is already running")
 		return
