@@ -377,6 +377,21 @@ func (h *Host) handle(ctx context.Context, conn *websocket.Conn, m map[string]an
 			// Send the refreshed list so the phone drops the closed app.
 			_ = writeJSON(ctx, conn, map[string]any{"t": "applist", "v": v, "apps": listApps()})
 		}
+	case "power":
+		// Restart / shut down / lock the PC. A control action (needs the owner's
+		// "remote control allowed" switch) and gated on an authed viewer. The phone
+		// asks the user to confirm before sending this.
+		if h.fake || !h.controlEnabled() {
+			return
+		}
+		h.mu.Lock()
+		authed := h.viewers[v]
+		h.mu.Unlock()
+		if authed {
+			if mode, ok := m["mode"].(string); ok {
+				powerAction(mode)
+			}
+		}
 	}
 }
 
@@ -436,7 +451,7 @@ func (h *Host) auth(ctx context.Context, conn *websocket.Conn, v, pw string) {
 		"info": map[string]any{
 			"name": cfg.Name, "monitors": monitorCount(h.fake), "version": version, "control": h.controlEnabled(),
 			"cam": h.fake || cameraAvailable(), "mic": h.fake || micAvailable(),
-			"micfilter": true, "apps": true,
+			"micfilter": true, "apps": true, "power": true,
 		},
 	})
 	h.emit(func(s *Status) { s.Connected = true; s.Viewers = n })

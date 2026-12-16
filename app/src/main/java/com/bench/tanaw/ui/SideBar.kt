@@ -39,7 +39,7 @@ class BarAction(
 /** The fixed catalogue of bar items, in their default order. */
 val BAR_DEFAULT_ORDER = listOf(
     "exit", "quality", "monitor", "sound", "control",
-    "keyboard", "rotate", "camera", "mic", "micfilter", "chat", "apps", "screenshot",
+    "keyboard", "rotate", "camera", "mic", "micfilter", "tool", "chat", "apps", "screenshot",
 )
 
 /**

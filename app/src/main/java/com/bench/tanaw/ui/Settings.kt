@@ -45,6 +45,10 @@ object Settings {
     var barLabels by mutableStateOf(true)
         private set
 
+    /** User-added keyboard shortcuts for the Hotkey tab. */
+    var customHotkeys by mutableStateOf<List<HotkeySpec>>(emptyList())
+        private set
+
     private var prefs: android.content.SharedPreferences? = null
 
     fun init(context: Context) {
@@ -66,6 +70,7 @@ object Settings {
         barSide = if (p.getString("bar_side", "right") == "left") BarSide.Left else BarSide.Right
         barAnchor = p.getFloat("bar_anchor", 0.5f).coerceIn(0f, 1f)
         barLabels = p.getBoolean("bar_labels", true)
+        customHotkeys = HotkeySpec.decodeList(p.getString("custom_hotkeys", null))
     }
 
     fun applyTheme(m: ThemeMode) { theme = m; prefs?.edit()?.putString("theme", m.name)?.apply() }
@@ -82,4 +87,44 @@ object Settings {
     fun applyBarSide(s: BarSide) { barSide = s; prefs?.edit()?.putString("bar_side", if (s == BarSide.Left) "left" else "right")?.apply() }
     fun applyBarAnchor(a: Float) { barAnchor = a.coerceIn(0f, 1f); prefs?.edit()?.putFloat("bar_anchor", barAnchor)?.apply() }
     fun applyBarLabels(on: Boolean) { barLabels = on; prefs?.edit()?.putBoolean("bar_labels", on)?.apply() }
+
+    fun addHotkey(h: HotkeySpec) {
+        customHotkeys = customHotkeys + h
+        prefs?.edit()?.putString("custom_hotkeys", HotkeySpec.encodeList(customHotkeys))?.apply()
+    }
+
+    fun removeHotkey(h: HotkeySpec) {
+        customHotkeys = customHotkeys.filterNot { it === h || (it.label == h.label && it.key == h.key && it.mods == h.mods) }
+        prefs?.edit()?.putString("custom_hotkeys", HotkeySpec.encodeList(customHotkeys))?.apply()
+    }
+}
+
+/** A keyboard shortcut: a label plus the key and modifiers it sends. */
+data class HotkeySpec(val label: String, val key: String, val mods: List<String>) {
+    companion object {
+        fun encodeList(list: List<HotkeySpec>): String {
+            val arr = org.json.JSONArray()
+            for (h in list) {
+                arr.put(
+                    org.json.JSONObject()
+                        .put("label", h.label).put("key", h.key)
+                        .put("mods", org.json.JSONArray(h.mods)),
+                )
+            }
+            return arr.toString()
+        }
+
+        fun decodeList(s: String?): List<HotkeySpec> {
+            if (s.isNullOrBlank()) return emptyList()
+            return runCatching {
+                val arr = org.json.JSONArray(s)
+                (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val mods = o.optJSONArray("mods")
+                    val ml = if (mods != null) (0 until mods.length()).map { mods.optString(it) } else emptyList()
+                    HotkeySpec(o.optString("label"), o.optString("key"), ml.filter { it.isNotBlank() })
+                }
+            }.getOrDefault(emptyList())
+        }
+    }
 }

@@ -85,6 +85,9 @@ class RelayClient(
     // PC task manager: the PC can list its open apps and close one.
     var appsSupported by mutableStateOf(false)
         private set
+    // The PC can restart / shut down / lock itself on request.
+    var powerSupported by mutableStateOf(false)
+        private set
     var apps by mutableStateOf<List<AppItem>>(emptyList())
         private set
     var camFrame by mutableStateOf<Bitmap?>(null)
@@ -157,6 +160,11 @@ class RelayClient(
         if (authed && pid > 0) send(JSONObject().put("t", "killapp").put("pid", pid))
     }
 
+    /** Restart / shut down / lock the PC. The user confirms before this is sent. */
+    fun ctlPower(mode: String) {
+        if (authed) send(JSONObject().put("t", "power").put("mode", mode))
+    }
+
     /** Send a chat message that pops up on the PC being viewed. */
     fun sendChat(msg: String) {
         if (authed && msg.isNotBlank()) send(JSONObject().put("t", "chat").put("msg", msg))
@@ -215,11 +223,12 @@ class RelayClient(
                     val hasMic = info?.optBoolean("mic", false) ?: false
                     val hasMicFilter = info?.optBoolean("micfilter", false) ?: false
                     val hasApps = info?.optBoolean("apps", false) ?: false
+                    val hasPower = info?.optBoolean("power", false) ?: false
                     main.post {
                         monitors = mons; controlSupported = control
                         camAvailable = hasCam; micAvailable = hasMic
                         micFilterSupported = hasMicFilter
-                        appsSupported = hasApps
+                        appsSupported = hasApps; powerSupported = hasPower
                         state = ConnState.Streaming; note = null
                         onConnected(name, mons, control)
                     }
