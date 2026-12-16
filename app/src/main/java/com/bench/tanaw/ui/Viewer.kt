@@ -90,8 +90,44 @@ fun ViewerScreen(
     var muted by remember { mutableStateOf(false) }
     var controlOn by remember { mutableStateOf(false) }
     var keyboardOn by remember { mutableStateOf(false) }
+    var touchpadOn by remember { mutableStateOf(false) }
     var showChat by remember { mutableStateOf(false) }
     var showApps by remember { mutableStateOf(false) }
+    var showTool by remember { mutableStateOf(false) }
+    var showGuide by remember { mutableStateOf(false) }
+    var fullscreen by remember { mutableStateOf(false) }
+
+    // Virtual cursor for touchpad mode, as a 0..1 fraction of the monitor. When
+    // touchpad mode turns on it starts where the PC cursor currently is.
+    var vcur by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
+    LaunchedEffect(touchpadOn) {
+        if (touchpadOn) {
+            val fw = client.frameW; val fh = client.frameH
+            vcur = if (fw > 0 && fh > 0 && client.cursorX >= 0)
+                Offset((client.cursorX.toFloat() / fw).coerceIn(0f, 1f), (client.cursorY.toFloat() / fh).coerceIn(0f, 1f))
+            else Offset(0.5f, 0.5f)
+        }
+    }
+
+    // Immersive fullscreen: hide the phone's status/nav bars for the viewer.
+    LaunchedEffect(fullscreen) {
+        val act = context.activity() ?: return@LaunchedEffect
+        val w = act.window
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(w, !fullscreen)
+        val c = androidx.core.view.WindowInsetsControllerCompat(w, w.decorView)
+        if (fullscreen) {
+            c.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            c.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        } else {
+            c.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            val act = context.activity()
+            if (act != null) androidx.core.view.WindowCompat.setDecorFitsSystemWindows(act.window, true)
+        }
+    }
     // Manual rotate: 0 = follow the phone / auto-rotate, 1 = landscape, 2 = portrait.
     var orient by remember { mutableStateOf(0) }
     LaunchedEffect(orient) {
@@ -104,7 +140,7 @@ fun ViewerScreen(
     }
 
     // Control only makes sense once the PC says it allows it.
-    if (!client.controlSupported && controlOn) { controlOn = false; keyboardOn = false }
+    if (!client.controlSupported && controlOn) { controlOn = false; keyboardOn = false; touchpadOn = false }
 
     // Pinch-to-zoom of the remote screen (two fingers), with panning while zoomed.
     var zoom by remember { mutableStateOf(1f) }
@@ -157,11 +193,20 @@ fun ViewerScreen(
                         contentScale = ContentScale.Fit,
                     )
 
+                    // Touchpad mode: the whole screen is a trackpad (relative cursor +
+                    // easy scroll). Otherwise the direct overlay below handles touches.
+                    if (touchpadOn) {
+                        TouchpadLayer(
+                            client = client, dispW = dispW, dispH = dispH,
+                            cursor = vcur, onCursor = { vcur = it },
+                        )
+                    }
+
                     // Gesture overlay (box/screen space). ONE handler owns every touch so
                     // there is no race between competing detectors: ≥2 fingers pinch-zoom
                     // (around the pinch point) / pan / scroll; one finger (when control is
-                    // on) drags the PC cursor and taps click.
-                    Box(
+                    // on) drags the PC cursor and taps click. Hidden in touchpad mode.
+                    if (!touchpadOn) Box(
                         Modifier.fillMaxSize()
                             .pointerInput(Unit) {
                                 val step = 18f
@@ -245,13 +290,22 @@ fun ViewerScreen(
                             },
                     )
 
-                    // Instant local touch ring: shows exactly where the press maps,
-                    // so tapping a small target no longer feels blind.
+                    // Instant local touch ring (direct mode): shows exactly where the
+                    // press maps, so tapping a small target no longer feels blind.
                     val tp = touchPt
-                    if (controlOn && tp != null) {
+                    if (controlOn && !touchpadOn && tp != null) {
                         Canvas(Modifier.fillMaxSize()) {
                             drawCircle(Color(0xCC2563EB), radius = 26f, center = tp, style = Stroke(width = 4f))
                             drawCircle(Color(0x552563EB), radius = 7f, center = tp)
+                        }
+                    }
+                    // Touchpad mode: draw the virtual cursor spot (the PC's own cursor is
+                    // also baked into the frame, but a local dot has zero lag).
+                    if (touchpadOn) {
+                        val cx = offX + vcur.x * dispW; val cy = offY + vcur.y * dispH
+                        Canvas(Modifier.fillMaxSize()) {
+                            drawCircle(Color(0xFF22D3EE), radius = 9f, center = Offset(cx, cy), style = Stroke(width = 4f))
+                            drawCircle(Color(0x6622D3EE), radius = 4f, center = Offset(cx, cy))
                         }
                     }
                 }
@@ -285,8 +339,8 @@ fun ViewerScreen(
             }
             if (showHint) {
                 Text(
-                    tr("👆 Remote control ON — tap=click, dalawang-tap=double, pindot-tagal=right, hila=galaw ng cursor, 2-daliri=scroll/zoom",
-                        "👆 Remote control ON — tap=click, double-tap=double, long-press=right, drag=move cursor, 2-finger=scroll/zoom"),
+                    tr("👆 Remote control ON — tap=click, dalawang-tap=double, pindot-tagal=right, hila=galaw, 2-daliri=scroll/zoom. Pindutin ang 🖱️ para sa touchpad mode.",
+                        "👆 Remote control ON — tap=click, double-tap=double, long-press=right, drag=move, 2-finger=scroll/zoom. Tap 🖱️ for touchpad mode."),
                     color = Color(0xFFBFE3FF),
                     style = MaterialTheme.typography.labelSmall,
                     textAlign = TextAlign.Center,
@@ -308,9 +362,20 @@ fun ViewerScreen(
                 )
             }
 
-            // On-screen keyboard, as a bottom overlay while control + keyboard are on.
+            // On-screen keyboard (3 tabs), as a bottom overlay while control + keyboard on.
             if (controlOn && keyboardOn) {
-                Box(Modifier.align(Alignment.BottomCenter).imePadding()) { KeyboardPanel(client) }
+                Box(Modifier.align(Alignment.BottomCenter).imePadding()) {
+                    KeyboardSheet(client, onClose = { keyboardOn = false })
+                }
+            }
+
+            // Floating touchpad/mouse button: a draggable circle that toggles touchpad
+            // mode. Shown whenever the PC allows control.
+            if (client.controlSupported) {
+                FloatingMouseButton(active = touchpadOn, onToggle = {
+                    touchpadOn = !touchpadOn
+                    if (touchpadOn) controlOn = true
+                })
             }
 
             // Movable, editable, auto-hiding side bar of round coloured controls.
@@ -365,6 +430,7 @@ fun ViewerScreen(
                              else tr("Naka-off ang filter — maririnig lahat ng mic", "Filter off — the mic is unprocessed"))
                     }))
                 }
+                add(BarAction("tool", tr("Mga tool", "Tools"), Icons.Default.Build, Color(0xFF0EA5E9), onClick = { showTool = true }))
                 add(BarAction("chat", tr("Chat", "Chat"), Icons.Default.Chat, Color(0xFFA855F7), onClick = { showChat = true }))
                 if (client.appsSupported) add(BarAction("apps", tr("Mga App", "Apps"), Icons.Default.Apps, Color(0xFF8B5CF6), onClick = {
                     client.requestApps(); showApps = true
@@ -398,6 +464,21 @@ fun ViewerScreen(
             onDismiss = { showApps = false },
         )
     }
+
+    if (showTool) {
+        ToolPanel(
+            client = client,
+            fullscreen = fullscreen,
+            onToggleFullscreen = { fullscreen = !fullscreen },
+            onEsc = { client.ctlKey("escape") },
+            onTaskManager = { client.requestApps(); showApps = true },
+            onPortrait = { orient = if (orient == 2) 0 else 2 },
+            onGestureGuide = { showGuide = true },
+            onDismiss = { showTool = false },
+        )
+    }
+
+    if (showGuide) GestureGuideDialog(onDismiss = { showGuide = false })
 }
 
 @Composable
@@ -527,58 +608,3 @@ private fun StatusOverlay(state: ConnState, note: String?, device: Device, hasFr
     }
 }
 
-/** On-screen keyboard panel: live typing (with backspace) plus common keys. */
-@Composable
-private fun KeyboardPanel(client: RelayClient) {
-    var text by remember { mutableStateOf("") }
-    var prev by remember { mutableStateOf("") }
-    var suppress by remember { mutableStateOf(false) }
-    Surface(color = Panel) {
-        Column(Modifier.fillMaxWidth().padding(6.dp)) {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { new ->
-                    if (suppress) {
-                        suppress = false
-                    } else {
-                        // Diff against the previous value: send backspaces for removed
-                        // characters and type the newly added ones.
-                        var cp = 0
-                        val max = min(prev.length, new.length)
-                        while (cp < max && prev[cp] == new[cp]) cp++
-                        repeat(prev.length - cp) { client.ctlKey("backspace") }
-                        val added = new.substring(cp)
-                        if (added.isNotEmpty()) client.ctlText(added)
-                    }
-                    prev = new; text = new
-                },
-                singleLine = true,
-                placeholder = { Text(tr("Mag-type dito para sa PC", "Type here for the PC")) },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { client.ctlKey("enter") }),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                KeyChip("⏎") { client.ctlKey("enter") }
-                KeyChip("⌫") { client.ctlKey("backspace") }
-                KeyChip("Tab") { client.ctlKey("tab") }
-                KeyChip("Esc") { client.ctlKey("escape") }
-                KeyChip("←") { client.ctlKey("left") }
-                KeyChip("↑") { client.ctlKey("up") }
-                KeyChip("↓") { client.ctlKey("down") }
-                KeyChip("→") { client.ctlKey("right") }
-                KeyChip(tr("Linis", "Clear")) { suppress = true; text = ""; prev = "" }
-            }
-        }
-    }
-}
-
-@Composable
-private fun KeyChip(label: String, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, modifier = Modifier.padding(end = 6.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-        Text(label)
-    }
-}
