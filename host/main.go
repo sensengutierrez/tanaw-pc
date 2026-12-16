@@ -48,7 +48,7 @@ func main() {
 	uninstall := flag.Bool("uninstall", false, "remove auto-start and quit")
 	showVersion := flag.Bool("version", false, "print version")
 	flag.Bool("updated", false, "set after an auto-update restart")
-	flag.Bool("autostart", false, "set when Windows starts us at login")
+	autostart := flag.Bool("autostart", false, "set when Windows starts us at login")
 	relaunchAdmin := flag.Bool("relaunch-admin", false, "set when restarted elevated via the tray")
 	flag.Parse()
 
@@ -60,9 +60,9 @@ func main() {
 	logf("TanawPC %s starting (%s)", version, currentExe())
 
 	if *uninstall {
-		if err := setAutostart(false); err != nil {
-			logf("uninstall: %v", err)
-		}
+		// Remove auto-start, shortcuts, the Installed-apps entry, then hand file
+		// deletion to a detached cleaner (it can't delete our own folder while we run).
+		uninstallCleanup()
 		return
 	}
 
@@ -79,11 +79,21 @@ func main() {
 	release, ok := singleInstance(*relaunchAdmin)
 	if !ok {
 		logf("another TanawPC is already running")
+		// If the user launched us by hand (e.g. from the new shortcut), tell them
+		// it is already running and lives in the tray, instead of looking dead.
+		if !*autostart && !*relaunchAdmin {
+			showRunningBalloon()
+		}
 		return
 	}
 	defer release()
 	prepareCapture()
 	cleanupOldExe()
+	// Make TanawPC a normally-installed app: shortcuts + Windows "Installed apps"
+	// entry with an uninstaller. Idempotent; skips once registered for this version.
+	if !*headless {
+		registerInstalled()
+	}
 
 	cfg, created, err := loadConfig()
 	if err != nil {
