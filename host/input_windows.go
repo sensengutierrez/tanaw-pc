@@ -161,6 +161,23 @@ func vkFor(k string) (uint16, bool) {
 	return 0, false
 }
 
+// vkForChar maps a character to the virtual-key + whether Shift is needed to
+// type it on the current layout. ok is false when the character needs Ctrl/Alt
+// (e.g. AltGr symbols) or the layout can't produce it with one key — the caller
+// then falls back to Unicode injection.
+func vkForChar(r rune) (vk uint16, shift bool, ok bool) {
+	res, _, _ := pVkKeyScanW.Call(uintptr(uint16(r)))
+	low := int16(res)
+	if low == -1 {
+		return 0, false, false
+	}
+	state := (res >> 8) & 0xFF
+	if state&0x06 != 0 { // Ctrl or Alt required — let Unicode handle it
+		return 0, false, false
+	}
+	return uint16(res) & 0xFF, state&0x01 != 0, true
+}
+
 func applyInput(m map[string]any, bounds image.Rectangle) {
 	a, _ := m["a"].(string)
 	fx := func(k string) (float64, bool) { v, ok := m[k].(float64); return v, ok }
@@ -234,9 +251,25 @@ func applyInput(m map[string]any, bounds image.Rectangle) {
 	case "text":
 		s, _ := m["s"].(string)
 		var ins []rawInput
-		for _, u := range utf16.Encode([]rune(s)) {
-			ins = append(ins, keyEventUnicode(u, false), keyEventUnicode(u, true))
-			if len(ins) >= 200 { // flush in chunks for long text
+		for _, r := range s {
+			// Prefer a real keypress (VK, with Shift when the layout needs it): games
+			// and many apps accept a keypress but ignore synthetic Unicode input, which
+			// is why typing used to "not appear". Fall back to Unicode for anything the
+			// current layout can't produce with a single (optionally shifted) key.
+			if vk, shift, ok := vkForChar(r); ok {
+				if shift {
+					ins = append(ins, keyEventVK(0x10, false)) // Shift down
+				}
+				ins = append(ins, keyEventVK(vk, false), keyEventVK(vk, true))
+				if shift {
+					ins = append(ins, keyEventVK(0x10, true)) // Shift up
+				}
+			} else {
+				for _, u := range utf16.Encode([]rune{r}) {
+					ins = append(ins, keyEventUnicode(u, false), keyEventUnicode(u, true))
+				}
+			}
+			if len(ins) >= 180 { // flush in chunks for long text
 				sendInputs(ins)
 				ins = ins[:0]
 			}

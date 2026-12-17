@@ -82,6 +82,23 @@ private fun InputMethodTab(client: RelayClient) {
     var prev by remember { mutableStateOf("") }
     var suppress by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
+        // Quick keys ABOVE the field so they stay visible above the phone keyboard
+        // (below the field they were hidden behind the IME). Backspace/Enter here
+        // always work, even if the PC app ignores the live text.
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            KeyChip("⌫") { client.ctlKey("backspace") }
+            KeyChip("⏎") { client.ctlKey("enter") }
+            KeyChip("Tab") { client.ctlKey("tab") }
+            KeyChip("Esc") { client.ctlKey("escape") }
+            KeyChip("←") { client.ctlKey("left") }
+            KeyChip("↑") { client.ctlKey("up") }
+            KeyChip("↓") { client.ctlKey("down") }
+            KeyChip("→") { client.ctlKey("right") }
+            KeyChip(tr("Linis", "Clear")) { suppress = true; text = ""; prev = "" }
+        }
         OutlinedTextField(
             value = text,
             onValueChange = { new ->
@@ -98,25 +115,16 @@ private fun InputMethodTab(client: RelayClient) {
                 prev = new; text = new
             },
             singleLine = true,
-            placeholder = { Text(tr("Mag-type dito para sa PC", "Type here for the PC")) },
+            placeholder = { Text(tr("Mag-type dito para sa PC (lalabas sa PC habang nagta-type)", "Type here for the PC (appears on the PC as you type)")) },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { client.ctlKey("enter") }),
             modifier = Modifier.fillMaxWidth(),
         )
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            KeyChip("⏎") { client.ctlKey("enter") }
-            KeyChip("⌫") { client.ctlKey("backspace") }
-            KeyChip("Tab") { client.ctlKey("tab") }
-            KeyChip("Esc") { client.ctlKey("escape") }
-            KeyChip("←") { client.ctlKey("left") }
-            KeyChip("↑") { client.ctlKey("up") }
-            KeyChip("↓") { client.ctlKey("down") }
-            KeyChip("→") { client.ctlKey("right") }
-            KeyChip(tr("Linis", "Clear")) { suppress = true; text = ""; prev = "" }
-        }
+        Text(
+            tr("Tandaan: i-click muna ang text box sa PC kung saan ka magta-type.",
+                "Tip: first click the text box on the PC where you want to type."),
+            color = Color(0x99FFFFFF), fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp),
+        )
     }
 }
 
@@ -176,7 +184,7 @@ private fun HotkeyTab(client: RelayClient) {
             Surface(
                 color = Color(0x332563EB),
                 shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.weight(1f).padding(horizontal = 3.dp).heightIn(min = 58.dp).clickable { showAdd = true },
+                modifier = Modifier.weight(1f).padding(horizontal = 3.dp).height(62.dp).clickable { showAdd = true },
             ) {
                 Column(Modifier.fillMaxSize().padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Icon(Icons.Default.Add, null, tint = Color(0xFF60A5FA))
@@ -198,7 +206,7 @@ private fun HotkeyButton(spec: HotkeySpec, modifier: Modifier, onClick: () -> Un
     Surface(
         color = Color(0xFFF4F6FB),
         shape = RoundedCornerShape(10.dp),
-        modifier = modifier.heightIn(min = 58.dp).pointerClicks(onClick, onLongPress),
+        modifier = modifier.height(62.dp).pointerClicks(onClick, onLongPress),
     ) {
         Box(Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
             Text(spec.label, color = Color(0xFF1F2937), fontSize = 12.sp, textAlign = TextAlign.Center, lineHeight = 14.sp)
@@ -283,12 +291,15 @@ private fun mk(label: String, active: () -> Boolean, toggle: () -> Unit, weight:
 
 @Composable
 private fun KeyCap(label: String, modifier: Modifier, active: Boolean = false, onClick: () -> Unit) {
+    // A FIXED height is essential: with heightIn(min=…)+fillMaxSize inside the
+    // (unbounded) sheet column, the first row grabbed all the height and the keys
+    // stretched into tall "piano" bars. A fixed height keeps real keyboard rows.
     Surface(
         color = if (active) Color(0xFF2563EB) else Color(0xFFFFFFFF),
         shape = RoundedCornerShape(6.dp),
-        modifier = modifier.padding(1.5.dp).heightIn(min = 40.dp).clickable { onClick() },
+        modifier = modifier.padding(1.5.dp).height(44.dp).clickable { onClick() },
     ) {
-        Box(Modifier.fillMaxSize().padding(2.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().padding(1.dp), contentAlignment = Alignment.Center) {
             Text(label, color = if (active) Color.White else Color(0xFF1F2937), fontSize = 13.sp, textAlign = TextAlign.Center, maxLines = 1)
         }
     }
