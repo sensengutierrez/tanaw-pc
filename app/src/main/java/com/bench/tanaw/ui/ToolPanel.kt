@@ -96,7 +96,7 @@ private fun ToolTile(t: Tool, modifier: Modifier) {
     Surface(
         color = Color(0x22FFFFFF),
         shape = RoundedCornerShape(12.dp),
-        modifier = modifier.heightIn(min = 86.dp).clickable { t.onClick() },
+        modifier = modifier.height(90.dp).clickable { t.onClick() },
     ) {
         Column(Modifier.fillMaxSize().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Surface(color = t.color, shape = RoundedCornerShape(10.dp)) {
