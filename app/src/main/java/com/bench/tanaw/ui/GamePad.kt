@@ -68,9 +68,8 @@ import kotlin.math.roundToInt
  * works for clicking on the PC.
  */
 @Composable
-fun BoxScope.GamePadLayer(client: RelayClient, onClose: () -> Unit) {
+fun BoxScope.GamePadLayer(client: RelayClient, editing: Boolean, onEditing: (Boolean) -> Unit) {
     var cfg by remember { mutableStateOf(Settings.gamePad) }
-    var editing by remember { mutableStateOf(false) }
     var box by remember { mutableStateOf(IntSize.Zero) }
     var editStick by remember { mutableStateOf(false) }
     var editBtn by remember { mutableStateOf<String?>(null) }
@@ -102,34 +101,31 @@ fun BoxScope.GamePadLayer(client: RelayClient, onClose: () -> Unit) {
             }
         }
 
-        // Small toolbar at the top centre.
-        Row(
-            Modifier.align(Alignment.TopCenter).padding(top = 8.dp)
-                .background(Color(0xCC111827), RoundedCornerShape(18.dp))
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (editing) {
-                ToolChip(tr("+ Button", "+ Button")) {
-                    val n = (cfg.buttons.mapNotNull { it.id.removePrefix("b").toIntOrNull() }.maxOrNull() ?: 0) + 1
-                    save(cfg.copy(buttons = cfg.buttons + PadButton("b$n", "F", "f", 0.62f, 0.86f)))
-                    editBtn = "b$n"
-                }
-                ToolChip(tr("I-reset", "Reset")) { save(GamePadConfig()) }
-                ToolChip(tr("✓ Tapos", "✓ Done"), Color(0xFF22C55E)) { editing = false }
-            } else {
-                ToolChip(tr("✎ I-edit", "✎ Edit")) { editing = true }
-                ToolChip(tr("✕ Isara", "✕ Close"), Color(0xFFEF4444)) { onClose() }
-            }
-        }
+        // Edit tools appear only while editing (long-press the game pad button).
         if (editing) {
-            Text(
-                tr("I-drag para ilipat · I-tap para palitan ang key", "Drag to move · Tap to change the key"),
-                color = Color.White, style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 50.dp)
-                    .background(Color(0x99000000), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-            )
+            Column(Modifier.align(Alignment.TopCenter).padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(
+                    Modifier.background(Color(0xCC111827), RoundedCornerShape(18.dp)).padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ToolChip(tr("+ Button", "+ Button")) {
+                        val n = (cfg.buttons.mapNotNull { it.id.removePrefix("b").toIntOrNull() }.maxOrNull() ?: 0) + 1
+                        save(cfg.copy(buttons = cfg.buttons + PadButton("b$n", "F", "f", 0.62f, 0.86f)))
+                        editBtn = "b$n"
+                    }
+                    ToolChip(tr("I-reset", "Reset"), Color(0xFF6B7280)) { save(GamePadConfig()) }
+                    ToolChip(tr("✓ Tapos", "✓ Done"), Color(0xFF22C55E)) { onEditing(false) }
+                }
+                Text(
+                    tr("I-drag para ilipat · I-tap para palitan ang key", "Drag to move · Tap to change the key"),
+                    color = Color.White, style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(top = 4.dp)
+                        .background(Color(0x99000000), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+        } else {
+            InputTargetChip(client, Modifier.align(Alignment.TopCenter).padding(top = 6.dp))
         }
     }
 
@@ -145,6 +141,33 @@ fun BoxScope.GamePadLayer(client: RelayClient, onClose: () -> Unit) {
             onDismiss = { editBtn = null },
         )
     } else if (editBtn != null) editBtn = null
+}
+
+/**
+ * Small chip that says where the keys are going on the PC ("→ MIR4(2)"), or in
+ * red why they can't get there (PC locked, admin app, control turned off).
+ */
+@Composable
+private fun InputTargetChip(client: RelayClient, modifier: Modifier) {
+    val (text, warn) = when (client.inputBlock) {
+        "locked" -> tr("Naka-lock ang PC — i-unlock muna", "PC is locked — unlock it first") to true
+        "admin" -> tr(
+            "Admin ang app na ito — sa PC: tray ⚙ › Run as Administrator",
+            "This app runs as admin — on the PC: tray ⚙ › Run as Administrator",
+        ) to true
+        "off" -> tr("Naka-off ang remote control sa PC (tray ⚙)", "Remote control is off on the PC (tray ⚙)") to true
+        else -> if (client.inputFg.isBlank()) {
+            tr("I-click muna ang laro para doon pumasok ang keys", "Click the game first so keys go to it") to false
+        } else {
+            ("⌨ → " + client.inputFg.take(28)) to false
+        }
+    }
+    Text(
+        text, color = Color.White, fontSize = 11.sp, maxLines = 1,
+        modifier = modifier
+            .background(if (warn) Color(0xDDDC2626) else Color(0x88000000), RoundedCornerShape(10.dp))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    )
 }
 
 @Composable

@@ -118,7 +118,13 @@ fun BoxScope.TouchpadLayer(
 fun BoxScope.FloatingMouseButton(
     active: Boolean,
     onToggle: () -> Unit,
+    icon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Default.Mouse,
+    label: String = tr("Touchpad", "Touchpad"),
+    startY: Float = 0.62f,
+    activeColor: Color = Color(0xFF2563EB),
+    onLongPress: (() -> Unit)? = null,
 ) {
+    val longLive = rememberUpdatedState(onLongPress)
     val density = LocalDensity.current
     val sizePx = with(density) { 54.dp.toPx() }
     val marginPx = with(density) { 14.dp.toPx() }
@@ -132,10 +138,10 @@ fun BoxScope.FloatingMouseButton(
         val maxW = box.x.toFloat(); val maxH = box.y.toFloat()
         val here = pos ?: Offset(
             (maxW - sizePx - marginPx).coerceAtLeast(0f),
-            (maxH * 0.62f).coerceIn(0f, (maxH - sizePx).coerceAtLeast(0f)),
+            (maxH * startY).coerceIn(0f, (maxH - sizePx).coerceAtLeast(0f)),
         )
         Surface(
-            color = if (active) Color(0xFF2563EB) else Color(0xCC1F2430),
+            color = if (active) activeColor else Color(0xCC1F2430),
             shape = CircleShape,
             tonalElevation = 6.dp,
             shadowElevation = 6.dp,
@@ -145,8 +151,9 @@ fun BoxScope.FloatingMouseButton(
                 .pointerInput(maxW, maxH) {
                     val slop = viewConfiguration.touchSlop
                     awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
+                        val down = awaitFirstDown(requireUnconsumed = false)
                         val base = pos ?: here
+                        val longMs = viewConfiguration.longPressTimeoutMillis
                         var acc = Offset.Zero
                         var dragged = false
                         do {
@@ -163,7 +170,11 @@ fun BoxScope.FloatingMouseButton(
                                 }
                             }
                         } while (e.changes.any { it.pressed })
-                        if (!dragged) onToggle()
+                        if (!dragged) {
+                            val held = android.os.SystemClock.uptimeMillis() - down.uptimeMillis
+                            val lp = longLive.value
+                            if (lp != null && held >= longMs) lp() else onToggle()
+                        }
                     }
                 },
         ) {
@@ -171,7 +182,7 @@ fun BoxScope.FloatingMouseButton(
                 Modifier.size(54.dp),
                 contentAlignment = androidx.compose.ui.Alignment.Center,
             ) {
-                Icon(Icons.Default.Mouse, tr("Touchpad", "Touchpad"), tint = Color.White, modifier = Modifier.size(26.dp))
+                Icon(icon, label, tint = Color.White, modifier = Modifier.size(26.dp))
             }
         }
     }
