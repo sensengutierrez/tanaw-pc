@@ -56,3 +56,11 @@ badge and a red tray state the whole time, so anyone at the PC can see it is
 active. There is no hidden or indicator-free capture mode. Windows' own
 camera/microphone privacy settings still apply: if desktop-app access is off,
 the PC reports no camera/mic.
+
+### Input feedback (v0.27.0)
+
+After a key or click `input` (not moves/scrolls), at most about once a second, the host
+replies `{"t":"inputinfo","fg":"<focused window title>","block":"","admin":false}`.
+`block` is `"locked"` (lock/sign-in screen), `"admin"` (the focused app is elevated and
+TanawPC is not, so Windows drops the input), `"off"` (remote control switched off in the
+tray), or `""`. Game pad keys are sent as `{"a":"key","k":..,"down":bool,"game":true}`.

@@ -92,6 +92,7 @@ fun ViewerScreen(
     var keyboardOn by remember { mutableStateOf(false) }
     var touchpadOn by remember { mutableStateOf(false) }
     var gamepadOn by remember { mutableStateOf(false) }
+    var gamepadEdit by remember { mutableStateOf(false) }
     var showChat by remember { mutableStateOf(false) }
     var showApps by remember { mutableStateOf(false) }
     var showTool by remember { mutableStateOf(false) }
@@ -365,7 +366,7 @@ fun ViewerScreen(
 
             // Game pad: W/A/S/D joystick + action buttons, editable keys/layout.
             if (gamepadOn && client.controlSupported) {
-                GamePadLayer(client, onClose = { gamepadOn = false })
+                GamePadLayer(client, editing = gamepadEdit, onEditing = { gamepadEdit = it })
             }
 
             // On-screen keyboard (3 tabs), as a bottom overlay while control + keyboard on.
@@ -382,6 +383,17 @@ fun ViewerScreen(
                     touchpadOn = !touchpadOn
                     if (touchpadOn) controlOn = true
                 })
+                // Floating game pad button: tap shows/hides the pad, long-press
+                // opens edit mode (move controls, change keys).
+                FloatingMouseButton(
+                    active = gamepadOn,
+                    onToggle = { gamepadOn = !gamepadOn; if (!gamepadOn) gamepadEdit = false },
+                    icon = Icons.Default.SportsEsports,
+                    label = tr("Game pad", "Game pad"),
+                    startY = 0.36f,
+                    activeColor = Color(0xFFF43F5E),
+                    onLongPress = { gamepadOn = true; gamepadEdit = true },
+                )
             }
 
             // Movable, editable, auto-hiding side bar of round coloured controls.
@@ -418,7 +430,7 @@ fun ViewerScreen(
                         keyboardOn = !keyboardOn
                     }))
                     add(BarAction("gamepad", tr("Game pad", "Game pad"), Icons.Default.SportsEsports, Color(0xFFF43F5E), active = gamepadOn, activeColor = Color(0xFF2563EB), onClick = {
-                        gamepadOn = !gamepadOn
+                        gamepadOn = !gamepadOn; if (!gamepadOn) gamepadEdit = false
                     }))
                 }
                 add(BarAction("rotate", orientLabel, Icons.Default.ScreenRotation, Color(0xFF06B6D4), active = orient != 0, onClick = {

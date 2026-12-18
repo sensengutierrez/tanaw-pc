@@ -250,6 +250,28 @@ func (h *Host) keepalive(ctx context.Context, conn *websocket.Conn, lastRecv *at
 	}
 }
 
+var lastInputInfo atomic.Int64
+
+// reportInputTarget tells the phone, at most ~once a second and only for key or
+// click events (not every cursor move), which window is receiving its input and
+// whether something is stopping it (PC locked, admin app, control turned off).
+// That way "nothing happens in the game" shows a reason instead of silence.
+func (h *Host) reportInputTarget(ctx context.Context, conn *websocket.Conn, v string, m map[string]any, forced string) {
+	if a, _ := m["a"].(string); a == "move" || a == "scroll" {
+		return
+	}
+	now := time.Now().UnixNano()
+	if now-lastInputInfo.Load() < int64(900*time.Millisecond) {
+		return
+	}
+	lastInputInfo.Store(now)
+	fg, block := inputTarget()
+	if forced != "" {
+		block = forced
+	}
+	_ = writeJSON(ctx, conn, map[string]any{"t": "inputinfo", "v": v, "fg": fg, "block": block, "admin": isElevated()})
+}
+
 func writeJSON(ctx context.Context, conn *websocket.Conn, v any) error {
 	b, _ := json.Marshal(v)
 	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -335,16 +357,22 @@ func (h *Host) handle(ctx context.Context, conn *websocket.Conn, m map[string]an
 	case "input":
 		// Remote mouse/keyboard control, only for an authed viewer and only
 		// while the owner has left control enabled.
-		if h.fake || !h.controlEnabled() {
+		if h.fake {
 			return
 		}
 		h.mu.Lock()
 		authed := h.viewers[v]
 		mon := h.settings.Monitor
 		h.mu.Unlock()
-		if authed {
-			applyInput(m, controlBounds(mon))
+		if !authed {
+			return
 		}
+		if !h.controlEnabled() {
+			h.reportInputTarget(ctx, conn, v, m, "off")
+			return
+		}
+		applyInput(m, controlBounds(mon))
+		h.reportInputTarget(ctx, conn, v, m, "")
 	case "chat":
 		// A message typed on the phone, shown as a visible popup on this PC.
 		h.mu.Lock()

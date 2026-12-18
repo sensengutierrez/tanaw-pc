@@ -85,6 +85,16 @@ class RelayClient(
     // PC task manager: the PC can list its open apps and close one.
     var appsSupported by mutableStateOf(false)
         private set
+
+    /** Window on the PC that last received our keys/clicks (its title). */
+    var inputFg by mutableStateOf("")
+        private set
+    /** Why input may not reach it: "locked", "admin", "off", or "" when fine. */
+    var inputBlock by mutableStateOf("")
+        private set
+    /** Whether TanawPC on the PC is running as administrator. */
+    var hostAdmin by mutableStateOf(false)
+        private set
     // The PC can restart / shut down / lock itself on request.
     var powerSupported by mutableStateOf(false)
         private set
@@ -245,6 +255,10 @@ class RelayClient(
                     authed = false
                     val locked = m.optString("reason") == "locked"
                     main.post { state = if (locked) ConnState.Locked else ConnState.WrongPassword }
+                }
+                "inputinfo" -> {
+                    val fg = m.optString("fg"); val bl = m.optString("block"); val adm = m.optBoolean("admin")
+                    main.post { inputFg = fg; inputBlock = bl; hostAdmin = adm }
                 }
                 "applist" -> {
                     val arr = m.optJSONArray("apps")
