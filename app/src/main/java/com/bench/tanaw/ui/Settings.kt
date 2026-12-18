@@ -49,6 +49,10 @@ object Settings {
     var customHotkeys by mutableStateOf<List<HotkeySpec>>(emptyList())
         private set
 
+    /** On-screen game pad layout (joystick + buttons and their keys). */
+    var gamePad by mutableStateOf(GamePadConfig())
+        private set
+
     private var prefs: android.content.SharedPreferences? = null
 
     fun init(context: Context) {
@@ -71,6 +75,7 @@ object Settings {
         barAnchor = p.getFloat("bar_anchor", 0.5f).coerceIn(0f, 1f)
         barLabels = p.getBoolean("bar_labels", true)
         customHotkeys = HotkeySpec.decodeList(p.getString("custom_hotkeys", null))
+        gamePad = GamePadConfig.decode(p.getString("game_pad", null))
     }
 
     fun applyTheme(m: ThemeMode) { theme = m; prefs?.edit()?.putString("theme", m.name)?.apply() }
@@ -87,6 +92,8 @@ object Settings {
     fun applyBarSide(s: BarSide) { barSide = s; prefs?.edit()?.putString("bar_side", if (s == BarSide.Left) "left" else "right")?.apply() }
     fun applyBarAnchor(a: Float) { barAnchor = a.coerceIn(0f, 1f); prefs?.edit()?.putFloat("bar_anchor", barAnchor)?.apply() }
     fun applyBarLabels(on: Boolean) { barLabels = on; prefs?.edit()?.putBoolean("bar_labels", on)?.apply() }
+
+    fun applyGamePad(c: GamePadConfig) { gamePad = c; prefs?.edit()?.putString("game_pad", c.encode())?.apply() }
 
     fun addHotkey(h: HotkeySpec) {
         customHotkeys = customHotkeys + h

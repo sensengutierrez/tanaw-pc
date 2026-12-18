@@ -4,6 +4,7 @@ package main
 
 import (
 	"image"
+	"sync"
 	"time"
 	"unicode/utf16"
 	"unsafe"
@@ -16,6 +17,7 @@ var (
 	pSendInput          = inUser32.NewProc("SendInput")
 	pGetSystemMetricsIn = inUser32.NewProc("GetSystemMetrics")
 	pVkKeyScanW         = inUser32.NewProc("VkKeyScanW")
+	pMapVirtualKeyW     = inUser32.NewProc("MapVirtualKeyW")
 )
 
 const (
@@ -34,8 +36,10 @@ const (
 	meAbsolute    = 0x8000
 	meVirtualDesk = 0x4000
 
-	keKeyUp   = 0x0002
-	keUnicode = 0x0004
+	keKeyUp    = 0x0002
+	keExtended = 0x0001
+	keScanCode = 0x0008
+	keUnicode  = 0x0004
 
 	smXVirtualScreen  = 76
 	smYVirtualScreen  = 77
@@ -89,14 +93,63 @@ func mouseEvent(flags uint32, dx, dy int32, data uint32) rawInput {
 }
 
 func keyEventVK(vk uint16, up bool) rawInput {
+	return keyEvent(vk, up, false)
+}
+
+// extendedVK are keys that live on the "extended" part of the keyboard; their
+// scan codes need KEYEVENTF_EXTENDEDKEY or games read them as numpad keys.
+var extendedVK = map[uint16]bool{
+	0x21: true, 0x22: true, 0x23: true, 0x24: true, // pgup pgdn end home
+	0x25: true, 0x26: true, 0x27: true, 0x28: true, // arrows
+	0x2D: true, 0x2E: true, 0x5B: true, 0x5C: true, 0x5D: true, // ins del win apps
+	0x6F: true, 0x90: true, 0x2C: true, // numpad / numlock prtscr
+}
+
+// keyEvent builds a key press/release that carries both the virtual-key and
+// its hardware scan code. Many games (DirectInput / raw input) read only the
+// scan code, so a VK-only event never reaches them. With scanOnly the event is
+// sent as a pure scan-code key (KEYEVENTF_SCANCODE), the way a real keyboard
+// does — used for the game pad's held keys.
+func keyEvent(vk uint16, up, scanOnly bool) rawInput {
 	var in rawInput
 	in.typ = inputKeyboard
 	ki := (*keybdInput)(unsafe.Pointer(&in.data[0]))
 	ki.wVk = vk
-	if up {
-		ki.dwFlags = keKeyUp
+	sc, _, _ := pMapVirtualKeyW.Call(uintptr(vk), 0) // MAPVK_VK_TO_VSC
+	ki.wScan = uint16(sc)
+	var fl uint32
+	if extendedVK[vk] {
+		fl |= keExtended
 	}
+	if scanOnly && sc != 0 {
+		fl |= keScanCode
+		ki.wVk = 0
+	}
+	if up {
+		fl |= keKeyUp
+	}
+	ki.dwFlags = fl
 	return in
+}
+
+// held tracks keys the viewer is holding down (game pad), so they can all be
+// released if the viewer leaves or the link drops mid-press — otherwise the
+// game character would keep walking forever.
+var (
+	heldMu sync.Mutex
+	held   = map[uint16]bool{}
+)
+
+// releaseHeldKeys lets go of every key still held by a viewer.
+func releaseHeldKeys() {
+	heldMu.Lock()
+	var ins []rawInput
+	for vk := range held {
+		ins = append(ins, keyEvent(vk, true, true))
+	}
+	held = map[uint16]bool{}
+	heldMu.Unlock()
+	sendInputs(ins)
 }
 
 func keyEventUnicode(u uint16, up bool) rawInput {
@@ -282,8 +335,17 @@ func applyInput(m map[string]any, bounds image.Rectangle) {
 			return
 		}
 		if d, has := m["down"].(bool); has {
-			// Explicit press or release, e.g. holding a modifier.
-			sendInputs([]rawInput{keyEventVK(vk, !d)})
+			// Explicit press or release, e.g. holding a modifier or a game
+			// pad key. "game" sends it as a real scan-code key for games.
+			game, _ := m["game"].(bool)
+			heldMu.Lock()
+			if d {
+				held[vk] = true
+			} else {
+				delete(held, vk)
+			}
+			heldMu.Unlock()
+			sendInputs([]rawInput{keyEvent(vk, !d, game)})
 			return
 		}
 		// Tap: press any modifiers, tap the key, release modifiers in reverse.
