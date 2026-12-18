@@ -91,6 +91,7 @@ fun ViewerScreen(
     var controlOn by remember { mutableStateOf(false) }
     var keyboardOn by remember { mutableStateOf(false) }
     var touchpadOn by remember { mutableStateOf(false) }
+    var gamepadOn by remember { mutableStateOf(false) }
     var showChat by remember { mutableStateOf(false) }
     var showApps by remember { mutableStateOf(false) }
     var showTool by remember { mutableStateOf(false) }
@@ -140,7 +141,7 @@ fun ViewerScreen(
     }
 
     // Control only makes sense once the PC says it allows it.
-    if (!client.controlSupported && controlOn) { controlOn = false; keyboardOn = false; touchpadOn = false }
+    if (!client.controlSupported && controlOn) { controlOn = false; keyboardOn = false; touchpadOn = false; gamepadOn = false }
 
     // Pinch-to-zoom of the remote screen (two fingers), with panning while zoomed.
     var zoom by remember { mutableStateOf(1f) }
@@ -362,6 +363,11 @@ fun ViewerScreen(
                 )
             }
 
+            // Game pad: W/A/S/D joystick + action buttons, editable keys/layout.
+            if (gamepadOn && client.controlSupported) {
+                GamePadLayer(client, onClose = { gamepadOn = false })
+            }
+
             // On-screen keyboard (3 tabs), as a bottom overlay while control + keyboard on.
             if (controlOn && keyboardOn) {
                 Box(Modifier.align(Alignment.BottomCenter).imePadding()) {
@@ -410,6 +416,9 @@ fun ViewerScreen(
                     }))
                     if (controlOn) add(BarAction("keyboard", tr("Keyboard", "Keyboard"), Icons.Default.Keyboard, Color(0xFF14B8A6), active = keyboardOn, activeColor = Color(0xFF2563EB), onClick = {
                         keyboardOn = !keyboardOn
+                    }))
+                    add(BarAction("gamepad", tr("Game pad", "Game pad"), Icons.Default.SportsEsports, Color(0xFFF43F5E), active = gamepadOn, activeColor = Color(0xFF2563EB), onClick = {
+                        gamepadOn = !gamepadOn
                     }))
                 }
                 add(BarAction("rotate", orientLabel, Icons.Default.ScreenRotation, Color(0xFF06B6D4), active = orient != 0, onClick = {

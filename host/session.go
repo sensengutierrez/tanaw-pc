@@ -175,6 +175,7 @@ func (h *Host) session(ctx context.Context) error {
 		return err
 	}
 	defer conn.CloseNow()
+	defer releaseHeldKeys() // link dropped: let go of any held game keys
 	conn.SetReadLimit(64 << 10)
 	logf("relay: connected to %s as %s", base, cfg.ID)
 
@@ -279,6 +280,7 @@ func (h *Host) handle(ctx context.Context, conn *websocket.Conn, m map[string]an
 		n := h.authedLocked()
 		h.mu.Unlock()
 		logf("viewer %s left", v)
+		releaseHeldKeys() // never leave a game key stuck down
 		h.emit(func(s *Status) { s.Connected = true; s.Viewers = n })
 	case "auth":
 		pw, _ := m["pw"].(string)

@@ -170,6 +170,13 @@ class RelayClient(
         if (authed && msg.isNotBlank()) send(JSONObject().put("t", "chat").put("msg", msg))
     }
 
+    /**
+     * Hold ([down] = true) or let go of a key, for the game pad. Sent as a
+     * real scan-code key ("game") so games that ignore virtual keys still see it.
+     */
+    fun ctlKeyHold(k: String, down: Boolean) =
+        control(JSONObject().put("a", "key").put("k", k).put("down", down).put("game", true))
+
     fun ctlKey(k: String, mods: List<String> = emptyList()) {
         val o = JSONObject().put("a", "key").put("k", k)
         if (mods.isNotEmpty()) o.put("mods", org.json.JSONArray(mods))
