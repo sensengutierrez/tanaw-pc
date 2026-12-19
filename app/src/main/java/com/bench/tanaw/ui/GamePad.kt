@@ -69,8 +69,10 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun BoxScope.GamePadLayer(client: RelayClient, editing: Boolean, onEditing: (Boolean) -> Unit) {
-    var cfg by remember { mutableStateOf(Settings.gamePad) }
     var box by remember { mutableStateOf(IntSize.Zero) }
+    // Portrait and landscape each keep their own layout.
+    val portrait = box.height > box.width
+    var cfg by remember(portrait) { mutableStateOf(if (portrait) Settings.gamePadPortrait else Settings.gamePad) }
     var editStick by remember { mutableStateOf(false) }
     var editBtn by remember { mutableStateOf<String?>(null) }
 
@@ -78,7 +80,10 @@ fun BoxScope.GamePadLayer(client: RelayClient, editing: Boolean, onEditing: (Boo
     val stickKeys = remember { HeldKeys(send) }
     val btnKeys = remember { HeldKeys(send) }
 
-    fun save(c: GamePadConfig) { cfg = c; Settings.applyGamePad(c) }
+    fun save(c: GamePadConfig) {
+        cfg = c
+        if (portrait) Settings.applyGamePadPortrait(c) else Settings.applyGamePad(c)
+    }
 
     // Never leave a key stuck down on the PC: let go when editing starts or the
     // pad closes.
@@ -113,7 +118,7 @@ fun BoxScope.GamePadLayer(client: RelayClient, editing: Boolean, onEditing: (Boo
                         save(cfg.copy(buttons = cfg.buttons + PadButton("b$n", "F", "f", 0.62f, 0.86f)))
                         editBtn = "b$n"
                     }
-                    ToolChip(tr("I-reset", "Reset"), Color(0xFF6B7280)) { save(GamePadConfig()) }
+                    ToolChip(tr("I-reset", "Reset"), Color(0xFF6B7280)) { save(if (portrait) GamePadConfig.PORTRAIT_DEFAULT else GamePadConfig()) }
                     ToolChip(tr("✓ Tapos", "✓ Done"), Color(0xFF22C55E)) { onEditing(false) }
                 }
                 Text(

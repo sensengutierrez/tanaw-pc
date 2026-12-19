@@ -52,6 +52,9 @@ object Settings {
     /** On-screen game pad layout (joystick + buttons and their keys). */
     var gamePad by mutableStateOf(GamePadConfig())
         private set
+    /** Separate layout used while the phone is upright. */
+    var gamePadPortrait by mutableStateOf(GamePadConfig.PORTRAIT_DEFAULT)
+        private set
 
     private var prefs: android.content.SharedPreferences? = null
 
@@ -76,6 +79,7 @@ object Settings {
         barLabels = p.getBoolean("bar_labels", true)
         customHotkeys = HotkeySpec.decodeList(p.getString("custom_hotkeys", null))
         gamePad = GamePadConfig.decode(p.getString("game_pad", null))
+        gamePadPortrait = GamePadConfig.decode(p.getString("game_pad_portrait", null), GamePadConfig.PORTRAIT_DEFAULT)
     }
 
     fun applyTheme(m: ThemeMode) { theme = m; prefs?.edit()?.putString("theme", m.name)?.apply() }
@@ -94,6 +98,9 @@ object Settings {
     fun applyBarLabels(on: Boolean) { barLabels = on; prefs?.edit()?.putBoolean("bar_labels", on)?.apply() }
 
     fun applyGamePad(c: GamePadConfig) { gamePad = c; prefs?.edit()?.putString("game_pad", c.encode())?.apply() }
+    fun applyGamePadPortrait(c: GamePadConfig) {
+        gamePadPortrait = c; prefs?.edit()?.putString("game_pad_portrait", c.encode())?.apply()
+    }
 
     fun addHotkey(h: HotkeySpec) {
         customHotkeys = customHotkeys + h

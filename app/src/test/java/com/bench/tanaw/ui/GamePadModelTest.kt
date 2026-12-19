@@ -49,4 +49,21 @@ class GamePadModelTest {
         assertEquals(GamePadConfig(), GamePadConfig.decode("garbage"))
         assertEquals(2, GamePadConfig.decode(null).buttons.size)
     }
+
+    /** No two default controls may overlap on a typical phone (dp sizes). */
+    private fun assertNoOverlap(c: GamePadConfig, w: Float, h: Float) {
+        val circles = listOf(Triple(c.stickX * w, c.stickY * h, c.stickSizeDp / 2f)) +
+            c.buttons.map { Triple(it.x * w, it.y * h, it.sizeDp / 2f) }
+        for (i in circles.indices) for (j in i + 1 until circles.size) {
+            val (x1, y1, r1) = circles[i]; val (x2, y2, r2) = circles[j]
+            val d = kotlin.math.hypot(x1 - x2, y1 - y2)
+            assertTrue("controls $i and $j overlap (d=$d, r=${r1 + r2})", d >= r1 + r2)
+        }
+        // And all inside the screen.
+        for ((x, y, r) in circles) assertTrue(x - r >= 0 && x + r <= w && y - r >= 0 && y + r <= h)
+    }
+
+    @Test fun portraitDefaultsDontPileUp() = assertNoOverlap(GamePadConfig.PORTRAIT_DEFAULT, 392f, 780f)
+
+    @Test fun landscapeDefaultsDontPileUp() = assertNoOverlap(GamePadConfig(), 780f, 360f)
 }

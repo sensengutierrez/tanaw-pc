@@ -51,8 +51,21 @@ data class GamePadConfig(
             PadButton("b2", "E", "e", 0.75f, 0.84f),
         )
 
-        fun decode(s: String?): GamePadConfig {
-            if (s.isNullOrBlank()) return GamePadConfig()
+        /**
+         * Portrait starts with its own, narrower layout: a phone held upright is
+         * only ~400dp wide, so the landscape spots made the controls pile on top
+         * of each other. Controls sit in the empty space below the PC picture.
+         */
+        val PORTRAIT_DEFAULT = GamePadConfig(
+            stickX = 0.24f, stickY = 0.80f, stickSizeDp = 140,
+            buttons = listOf(
+                PadButton("b1", "Space", "space", 0.84f, 0.76f, 66),
+                PadButton("b2", "E", "e", 0.64f, 0.86f, 66),
+            ),
+        )
+
+        fun decode(s: String?, fallback: GamePadConfig = GamePadConfig()): GamePadConfig {
+            if (s.isNullOrBlank()) return fallback
             return runCatching {
                 val o = org.json.JSONObject(s)
                 val d = GamePadConfig()
@@ -74,7 +87,7 @@ data class GamePadConfig(
                     stickSizeDp = o.optInt("ss", d.stickSizeDp).coerceIn(100, 240),
                     buttons = btns,
                 )
-            }.getOrDefault(GamePadConfig())
+            }.getOrDefault(fallback)
         }
     }
 }

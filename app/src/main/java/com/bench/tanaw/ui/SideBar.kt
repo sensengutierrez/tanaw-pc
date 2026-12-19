@@ -21,6 +21,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
 enum class BarSide { Left, Right }
@@ -39,7 +40,7 @@ class BarAction(
 /** The fixed catalogue of bar items, in their default order. */
 val BAR_DEFAULT_ORDER = listOf(
     "exit", "quality", "monitor", "sound", "control",
-    "keyboard", "gamepad", "rotate", "camera", "mic", "micfilter", "tool", "chat", "apps", "screenshot",
+    "keyboard", "gamepad", "rotate", "camera", "mic", "micfilter", "tool", "chat", "apps", "record", "screenshot",
 )
 
 /**
@@ -49,7 +50,7 @@ val BAR_DEFAULT_ORDER = listOf(
  * seconds. The edit sheet chooses which buttons show and their order.
  */
 @Composable
-fun BoxScope.SideBar(actions: List<BarAction>) {
+fun BoxScope.SideBar(actions: List<BarAction>, hideSignal: Int = 0) {
     BoxWithConstraints(Modifier.matchParentSize()) {
         val maxW = constraints.maxWidth.toFloat()
         val maxH = constraints.maxHeight.toFloat()
@@ -64,6 +65,9 @@ fun BoxScope.SideBar(actions: List<BarAction>) {
         LaunchedEffect(open, held, poke) {
             if (open && !held) { kotlinx.coroutines.delay(5000); open = false }
         }
+
+        // Tapping the PC screen tucks the bar away straight away.
+        LaunchedEffect(hideSignal) { if (hideSignal > 0 && !held) open = false }
 
         var showEdit by remember { mutableStateOf(false) }
 
@@ -198,17 +202,17 @@ private fun RoundIcon(a: BarAction, labelsOn: Boolean, side: BarSide, onClick: (
         Surface(
             shape = CircleShape,
             color = if (a.active) (a.activeColor ?: a.color) else a.color,
-            modifier = Modifier.size(44.dp),
+            modifier = Modifier.size(36.dp),
         ) {
-            IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
-                Icon(a.icon, a.label, tint = Color.White, modifier = Modifier.size(22.dp))
+            IconButton(onClick = onClick, modifier = Modifier.size(36.dp)) {
+                Icon(a.icon, a.label, tint = Color.White, modifier = Modifier.size(18.dp))
             }
         }
     }
     val label = @Composable {
         Text(
             a.label, color = Color.White, maxLines = 1,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall, fontSize = 10.sp,
             modifier = Modifier
                 .background(Color(0x99000000), RoundedCornerShape(6.dp))
                 .padding(horizontal = 6.dp, vertical = 2.dp),
@@ -216,7 +220,7 @@ private fun RoundIcon(a: BarAction, labelsOn: Boolean, side: BarSide, onClick: (
     }
     // Circle always sits on the bar's edge so the circles form one straight column;
     // the label hangs toward the screen on the inner side.
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 3.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
         if (labelsOn && side == BarSide.Right) { label(); Spacer(Modifier.width(8.dp)) }
         circle()
         if (labelsOn && side == BarSide.Left) { Spacer(Modifier.width(8.dp)); label() }
@@ -238,6 +242,8 @@ private fun BarEditDialog(onDismiss: () -> Unit) {
         "mic" to tr("Mic", "Mic"),
         "chat" to tr("Chat", "Chat"),
         "screenshot" to tr("Screenshot", "Screenshot"),
+        "record" to tr("I-record", "Record"),
+        "gamepad" to tr("Game pad", "Game pad"),
     )
     val base = (Settings.barOrder.ifEmpty { BAR_DEFAULT_ORDER }).toMutableList()
     BAR_DEFAULT_ORDER.forEach { if (it !in base) base.add(it) }
