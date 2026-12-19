@@ -73,6 +73,9 @@ jobs:
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
             -ldflags "-s -w -H windowsgui -X main.version=${{ steps.ver.outputs.name }} -X main.defaultRelay=${{ steps.relay.outputs.url }} -X main.updateRepo=${{ github.repository }}" \
             -o ../dist/TanawPC.exe .
+          # Same program; this name always opens the viewer window (for a PC that
+          # only controls other PCs and should not become a host).
+          cp ../dist/TanawPC.exe ../dist/TanawViewer.exe
 
       - name: Build Android APK
         id: apk
@@ -140,7 +143,7 @@ jobs:
 
       - name: Checksums
         working-directory: dist
-        run: sha256sum TanawPC.exe $( [ -f TanawPC.apk ] && echo TanawPC.apk ) > SHA256SUMS.txt && cat SHA256SUMS.txt
+        run: sha256sum TanawPC.exe TanawViewer.exe $( [ -f TanawPC.apk ] && echo TanawPC.apk ) > SHA256SUMS.txt && cat SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v5
         with:
@@ -157,7 +160,7 @@ jobs:
             echo "Release $TAG already exists; bump host/VERSION to publish a new one."
             exit 0
           fi
-          FILES="dist/TanawPC.exe dist/SHA256SUMS.txt"
+          FILES="dist/TanawPC.exe dist/TanawViewer.exe dist/SHA256SUMS.txt"
           [ -f dist/TanawPC.apk ] && FILES="$FILES dist/TanawPC.apk"
           gh release create "$TAG" $FILES --title "TanawPC $TAG" \
-            --notes "PC: i-download at i-double-click ang TanawPC.exe. Phone: i-install ang TanawPC.apk. Kusang mag-a-update ang mga naka-install na."
+            --notes "PC na kokontrolin: i-download at i-double-click ang TanawPC.exe. PC na pang-kontrol lang: TanawViewer.exe (sariling window, hindi browser). Phone: i-install ang TanawPC.apk. Kusang mag-a-update ang mga naka-install na."

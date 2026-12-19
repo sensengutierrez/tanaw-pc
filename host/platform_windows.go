@@ -292,7 +292,7 @@ func runTray(ctx context.Context, app *App) {
 			newPw.SetTitle(T("Gumawa ng bagong password", "Make a new password"))
 			newPw.SetTooltip(T("Lahat ng phone ay kailangang mag-type ulit ng password", "Every phone must type the password again"))
 			showQR.SetTitle(T("Ipakita ang QR code (i-scan sa phone)", "Show QR code (scan on phone)"))
-			openViewer.SetTitle(T("Buksan ang viewer sa browser", "Open the viewer in a browser"))
+			openViewer.SetTitle(T("🖥 Buksan ang TanawPC Viewer (kontrolin ang ibang PC)", "🖥 Open TanawPC Viewer (control another PC)"))
 			checkUpd.SetTitle(T("Mag-check ng update", "Check for updates"))
 			settings.SetTitle(T("⚙ Mga setting", "⚙ Settings"))
 			controlItem.SetTitle(T("Payagan ang remote control (mouse/keyboard)", "Allow remote control (mouse/keyboard)"))
@@ -342,7 +342,7 @@ func runTray(ctx context.Context, app *App) {
 						_ = exec.Command("explorer", path).Start()
 					}
 				case <-openViewer.ClickedCh:
-					openURL(app.viewerURL())
+					launchViewer()
 				case <-checkUpd.ClickedCh:
 					checkUpd.SetTitle(T("Nagche-check ng update…", "Checking for updates…"))
 					go func() {
