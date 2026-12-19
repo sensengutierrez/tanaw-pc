@@ -68,7 +68,12 @@ import kotlin.math.roundToInt
  * works for clicking on the PC.
  */
 @Composable
-fun BoxScope.GamePadLayer(client: RelayClient, editing: Boolean, onEditing: (Boolean) -> Unit) {
+fun BoxScope.GamePadLayer(
+    client: RelayClient,
+    editing: Boolean,
+    onEditing: (Boolean) -> Unit,
+    onRecord: () -> Unit = {},
+) {
     var box by remember { mutableStateOf(IntSize.Zero) }
     // Portrait and landscape each keep their own layout.
     val portrait = box.height > box.width
@@ -97,6 +102,13 @@ fun BoxScope.GamePadLayer(client: RelayClient, editing: Boolean, onEditing: (Boo
                 onMoved = { x, y -> save(cfg.copy(stickX = x, stickY = y)) },
                 onTapEdit = { editStick = true },
             )
+            if (cfg.showRec) {
+                RecButton(
+                    cfg = cfg, box = box, editing = editing, recording = client.recording,
+                    onMoved = { x, y -> save(cfg.copy(recX = x, recY = y)) },
+                    onTap = onRecord,
+                )
+            }
             for (b in cfg.buttons) {
                 PadButtonView(
                     b = b, box = box, editing = editing, held = btnKeys,
@@ -354,6 +366,52 @@ private fun PadButtonView(
             )
             if (b.label.isNotBlank() && !b.label.equals(padKeyLabel(b.key), ignoreCase = true)) {
                 Text(padKeyLabel(b.key), color = Color(0xCCFFFFFF), fontSize = 10.sp)
+            }
+        }
+    }
+}
+
+/** Small round Record button on the pad: tap to start/stop recording. */
+@Composable
+private fun RecButton(
+    cfg: GamePadConfig, box: IntSize, editing: Boolean, recording: Boolean,
+    onMoved: (Float, Float) -> Unit, onTap: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val size = GamePadConfig.REC_SIZE_DP
+    val sizePx = with(density) { size.dp.toPx() }
+    val cx = cfg.recX * box.width; val cy = cfg.recY * box.height
+    val editLive = rememberUpdatedState(editing)
+    val centreLive = rememberUpdatedState(Offset(cx, cy))
+    val boxLive = rememberUpdatedState(box)
+    val moveLive = rememberUpdatedState(onMoved)
+    val tapLive = rememberUpdatedState(onTap)
+    Box(
+        Modifier
+            .offset { IntOffset((cx - sizePx / 2).roundToInt(), (cy - sizePx / 2).roundToInt()) }
+            .size(size.dp)
+            .clip(CircleShape)
+            .background(if (recording) Color(0xEEDC2626) else Color(0x88111827))
+            .border(2.dp, if (editing) Color(0xFFFACC15) else Color(0xCCEF4444), CircleShape)
+            .padTouch(
+                editing = { editLive.value },
+                centre = { centreLive.value },
+                boxSize = { boxLive.value },
+                onPress = {},
+                onDrag = {},
+                onRelease = { tapLive.value() },
+                onMoved = { x, y -> moveLive.value(x, y) },
+                onTapEdit = {},
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (recording) {
+            // Stop square while recording.
+            Box(Modifier.size(16.dp).background(Color.White, RoundedCornerShape(3.dp)))
+        } else {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(14.dp).clip(CircleShape).background(Color(0xFFEF4444)))
+                Text("REC", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
