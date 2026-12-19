@@ -23,6 +23,15 @@ func startMenuShortcut() string {
 	return filepath.Join(base, "Microsoft", "Windows", "Start Menu", "Programs", "TanawPC.lnk")
 }
 
+// The viewer shortcuts open TanawPC's own window to control ANOTHER PC.
+func startMenuViewerShortcut() string {
+	return filepath.Join(filepath.Dir(startMenuShortcut()), "TanawPC Viewer.lnk")
+}
+
+func desktopViewerShortcut() string {
+	return filepath.Join(filepath.Dir(desktopShortcut()), "TanawPC Viewer.lnk")
+}
+
 func desktopShortcut() string {
 	// USERPROFILE\Desktop is correct for the common (non-redirected) case.
 	return filepath.Join(os.Getenv("USERPROFILE"), "Desktop", "TanawPC.lnk")
@@ -65,8 +74,10 @@ func alreadyRegistered() bool {
 	if _, err := os.Stat(startMenuShortcut()); err != nil {
 		return false
 	}
-	if _, err := os.Stat(desktopShortcut()); err != nil {
-		return false
+	for _, p := range []string{desktopShortcut(), startMenuViewerShortcut(), desktopViewerShortcut()} {
+		if _, err := os.Stat(p); err != nil {
+			return false
+		}
 	}
 	return true
 }
@@ -80,11 +91,16 @@ func makeShortcuts() error {
 	dir := installDir()
 	var b strings.Builder
 	b.WriteString("$w = New-Object -ComObject WScript.Shell; ")
-	for _, lnk := range []string{startMenuShortcut(), desktopShortcut()} {
-		_ = os.MkdirAll(filepath.Dir(lnk), 0o755)
+	for _, l := range []struct{ lnk, args, desc string }{
+		{startMenuShortcut(), "", "TanawPC"},
+		{desktopShortcut(), "", "TanawPC"},
+		{startMenuViewerShortcut(), "--viewer", "TanawPC Viewer - kontrolin ang ibang PC"},
+		{desktopViewerShortcut(), "--viewer", "TanawPC Viewer - kontrolin ang ibang PC"},
+	} {
+		_ = os.MkdirAll(filepath.Dir(l.lnk), 0o755)
 		fmt.Fprintf(&b,
-			"$s = $w.CreateShortcut('%s'); $s.TargetPath = '%s'; $s.WorkingDirectory = '%s'; $s.IconLocation = '%s'; $s.Description = 'TanawPC'; $s.Save(); ",
-			psQuote(lnk), psQuote(exe), psQuote(dir), psQuote(ico),
+			"$s = $w.CreateShortcut('%s'); $s.TargetPath = '%s'; $s.Arguments = '%s'; $s.WorkingDirectory = '%s'; $s.IconLocation = '%s'; $s.Description = '%s'; $s.Save(); ",
+			psQuote(l.lnk), psQuote(exe), psQuote(l.args), psQuote(dir), psQuote(ico), psQuote(l.desc),
 		)
 	}
 	return runPowerShellHidden(b.String())
@@ -93,6 +109,8 @@ func makeShortcuts() error {
 func removeShortcuts() {
 	_ = os.Remove(startMenuShortcut())
 	_ = os.Remove(desktopShortcut())
+	_ = os.Remove(startMenuViewerShortcut())
+	_ = os.Remove(desktopViewerShortcut())
 }
 
 func writeUninstallKey() error {

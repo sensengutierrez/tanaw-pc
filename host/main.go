@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 )
 
 // Set at build time with -ldflags "-X main.version=... -X main.defaultRelay=... -X main.updateRepo=...".
@@ -50,6 +52,7 @@ func main() {
 	flag.Bool("updated", false, "set after an auto-update restart")
 	autostart := flag.Bool("autostart", false, "set when Windows starts us at login")
 	relaunchAdmin := flag.Bool("relaunch-admin", false, "set when restarted elevated via the tray")
+	viewer := flag.Bool("viewer", false, "open the viewer window to watch/control another PC")
 	flag.Parse()
 
 	if *showVersion {
@@ -57,6 +60,20 @@ func main() {
 		return
 	}
 	setupLog()
+
+	// Viewer mode: TanawPC's own window for watching/controlling ANOTHER PC
+	// (PC-to-PC). Started by --viewer, the "TanawPC Viewer" shortcut, the tray,
+	// or by running the standalone TanawViewer.exe. It never installs or starts
+	// the host, so a PC that only controls others needs nothing else.
+	if *viewer || isViewerExe() {
+		logf("TanawPC Viewer %s starting", version)
+		url := viewerStartURL(*relay)
+		if !runViewerWindow(url) {
+			logf("viewer: WebView2 not available, opening the browser instead")
+			openURL(url)
+		}
+		return
+	}
 	logf("TanawPC %s starting (%s)", version, currentExe())
 
 	if *uninstall {
@@ -124,4 +141,24 @@ func main() {
 		return
 	}
 	runTray(ctx, app) // blocks until Quit
+}
+
+// isViewerExe: the release also ships this same program as TanawViewer.exe,
+// which always opens as the viewer.
+func isViewerExe() bool {
+	return strings.Contains(strings.ToLower(filepath.Base(currentExe())), "viewer")
+}
+
+// viewerStartURL is the relay's viewer page (it asks for the other PC's ID and
+// password, and remembers them).
+func viewerStartURL(override string) string {
+	// Read (never create) the host config: a viewer-only PC has none.
+	cfg := &Config{Relay: override}
+	if override == "" {
+		if data, err := os.ReadFile(configPath()); err == nil {
+			_ = json.Unmarshal(data, cfg)
+		}
+	}
+	r := cfg.RelayURL()
+	return strings.TrimRight(r, "/") + "/"
 }

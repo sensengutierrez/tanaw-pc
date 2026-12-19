@@ -44,6 +44,8 @@ kusang mag-a-update ang mga PC (at phone) sa loob ng mga 6 na oras (o agad, gami
 
 ## Android app
 
+**PC-to-PC:** sa PC na pang-kontrol, buksan ang **TanawPC Viewer** (shortcut sa Desktop/Start, o "Buksan ang TanawPC Viewer" sa tray) — sariling window ito, hindi browser. Kung pang-kontrol lang ang PC at ayaw mong maging host ito, i-download ang `TanawViewer.exe` at i-double-click lang (walang install).
+
 I-download ang `TanawPC.apk` sa [Releases](../../releases/latest) at i-install (kailangan payagan ang "Install unknown apps" para sa browser/files app). Sa app: i-scan ang QR sa tray ng PC, o idagdag ang ID + password nang manu-mano. Auto-update ito gaya ng EXE.
 
 Signing (para sa CI): idagdag sa repo secrets ang `SIGNING_KEYSTORE_B64` (base64 ng keystore) at `SIGNING_PASSWORD`. Kung wala, lalaktawan ang APK pero gagawin pa rin ang EXE release.
