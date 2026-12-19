@@ -52,7 +52,7 @@
 
 <div id="viewer">
   <div id="stage">
-    <img id="screen" alt="PC screen">
+    <img id="screen" alt="PC screen" draggable="false">
     <div id="cursor"></div>
     <div id="overlay">Kumokonekta…</div>
   </div>
@@ -65,7 +65,7 @@
     </select>
     <select id="mon" aria-label="Monitor"></select>
     <button class="ghost" id="snd" title="Tunog">🔊</button>
-    <button class="ghost" id="ctl" title="Remote control (mouse/keyboard)" style="display:none">🖱️</button>
+    <button class="ghost" id="ctl" title="Remote control (mouse/keyboard) — i-click para i-on/off" style="display:none">🖱️ Control</button>
     <button class="ghost" id="fit">Fit</button>
     <button class="ghost" id="full">⛶</button>
     <span id="stat"><span class="dot" id="dot"></span><span id="stattext">—</span></span>
@@ -113,7 +113,12 @@
 
   // ---- Remote control (PC-to-PC / any browser): mouse + keyboard ----
   let ctlOn = false, ctlOk = false, lastMove = 0;
-  $("ctl").onclick = () => setControl(!ctlOn);
+  // Control is ON by default once the PC allows it (remembered if turned off).
+  let ctlWant = localStorage.getItem("tanaw_ctl") !== "off";
+  $("ctl").onclick = () => {
+    setControl(!ctlOn);
+    ctlWant = ctlOn; localStorage.setItem("tanaw_ctl", ctlOn ? "on" : "off");
+  };
   function setControl(on) {
     ctlOn = on && ctlOk;
     $("ctl").classList.toggle("active", ctlOn);
@@ -145,6 +150,7 @@
       const p = nrm(e); if (p) sIn({ a: "move", x: p[0], y: p[1] });
     });
     scr.addEventListener("contextmenu", (e) => { if (ctlOn) e.preventDefault(); });
+    scr.addEventListener("dragstart", (e) => e.preventDefault());
     scr.addEventListener("wheel", (e) => {
       if (!ctlOn) return; e.preventDefault();
       const dy = e.deltaY > 0 ? -120 : e.deltaY < 0 ? 120 : 0;
@@ -260,7 +266,7 @@
         document.title = `TanawPC · ${(m.info && m.info.name) || pcId}`;
         ctlOk = !!(m.info && m.info.control);
         $("ctl").style.display = ctlOk ? "" : "none";
-        if (!ctlOk) setControl(false);
+        setControl(ctlOk && ctlWant);
         sendSettings();
         break;
       }
