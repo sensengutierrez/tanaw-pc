@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -85,6 +86,17 @@ fun ViewerScreen(
         }
     }
 
+    // Stop a recording off the main thread (finishing the file can take a moment).
+    val stopRec: () -> Unit = {
+        scope.launch {
+            val where = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { client.stopRecording() }
+            snackbar.showSnackbar(
+                if (where != null) tr("Na-save ang video sa ", "Video saved to ") + where
+                else tr("Hindi na-save ang video", "Video couldn't be saved"),
+            )
+        }
+    }
+
     var quality by remember { mutableStateOf(Quality.Mid) }
     var monitor by remember { mutableStateOf(0) }
     var muted by remember { mutableStateOf(false) }
@@ -93,6 +105,8 @@ fun ViewerScreen(
     var touchpadOn by remember { mutableStateOf(false) }
     var gamepadOn by remember { mutableStateOf(false) }
     var gamepadEdit by remember { mutableStateOf(false) }
+    // Bumped on every touch of the PC screen: tells the side bar to tuck away.
+    var screenTouch by remember { mutableStateOf(0) }
     var showChat by remember { mutableStateOf(false) }
     var showApps by remember { mutableStateOf(false) }
     var showTool by remember { mutableStateOf(false) }
@@ -168,7 +182,17 @@ fun ViewerScreen(
         Box(Modifier.padding(pad).fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             val bmp = client.frame
             if (bmp != null) {
-                BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                BoxWithConstraints(
+                    Modifier.fillMaxSize().pointerInput(Unit) {
+                        // Watch (never consume) touches on the screen so the side bar
+                        // hides as soon as you tap the PC screen.
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            screenTouch++
+                        }
+                    },
+                    contentAlignment = Alignment.Center,
+                ) {
                     val fw = client.frameW; val fh = client.frameH
                     val bw = constraints.maxWidth.toFloat(); val bh = constraints.maxHeight.toFloat()
                     val scale = if (fw > 0 && fh > 0) min(bw / fw, bh / fh) else 1f
@@ -456,13 +480,35 @@ fun ViewerScreen(
                 if (client.appsSupported) add(BarAction("apps", tr("Mga App", "Apps"), Icons.Default.Apps, Color(0xFF8B5CF6), onClick = {
                     client.requestApps(); showApps = true
                 }))
+                add(BarAction("record", if (client.recording) tr("Ihinto", "Stop rec") else tr("I-record", "Record"),
+                    if (client.recording) Icons.Default.Stop else Icons.Default.FiberManualRecord, Color(0xFFDC2626),
+                    active = client.recording, activeColor = Color(0xFF991B1B), onClick = {
+                        if (client.recording) stopRec()
+                        else if (client.startRecording(context)) info(tr("Nagre-record… (tap ulit para ihinto)", "Recording… (tap again to stop)"))
+                        else info(tr("Hindi masimulan — hintayin muna ang screen", "Couldn't start — wait for the screen first"))
+                    }))
                 add(BarAction("screenshot", tr("Screenshot", "Screenshot"), Icons.Default.PhotoCamera, Color(0xFFEC4899), onClick = {
                     val b = client.frame
                     val ok = b != null && saveScreenshot(context, b)
                     info(if (ok) tr("Na-save sa Pictures/TanawPC", "Saved to Pictures/TanawPC") else tr("Walang larawan pa", "No image yet"))
                 }))
             }
-            SideBar(actions)
+            SideBar(actions, hideSignal = screenTouch)
+
+            // Small red "REC 01:23" badge while recording (tap to stop).
+            if (client.recording) {
+                var now by remember { mutableStateOf(System.currentTimeMillis()) }
+                LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(500) } }
+                val secs = ((now - client.recordStartMs) / 1000).coerceAtLeast(0)
+                Text(
+                    "● REC %02d:%02d".format(secs / 60, secs % 60),
+                    color = Color.White, style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                        .background(Color(0xDDDC2626), androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                        .clickable { stopRec() }
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
         }
     }
 

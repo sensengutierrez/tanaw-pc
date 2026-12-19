@@ -123,6 +123,31 @@ class RelayClient(
     fun setMonitor(m: Int) { monitor = m; sendSettings() }
     fun setMuted(m: Boolean) { audio.muted = m; sendSettings() }
 
+    /** Active screen recording, if any. Gets every PC frame and sound packet. */
+    @Volatile private var recorder: StreamRecorder? = null
+    var recording by mutableStateOf(false)
+        private set
+    var recordStartMs by mutableStateOf(0L)
+        private set
+
+    /** Start recording the PC screen + sound. Returns false if it couldn't start. */
+    fun startRecording(context: android.content.Context): Boolean {
+        if (recorder != null) return true
+        val first = frame ?: return false
+        val r = StreamRecorder.start(context, first) ?: return false
+        recorder = r; recording = true; recordStartMs = r.startedAtMs
+        sendSettings() // make sure the PC sends sound even if muted here
+        return true
+    }
+
+    /** Stop recording; returns where the video was saved, or null on failure. */
+    fun stopRecording(): String? {
+        val r = recorder ?: return null
+        recorder = null; recording = false
+        sendSettings()
+        return if (r.stop()) r.savedName else null
+    }
+
     fun enableCam(on: Boolean) {
         camOn = on
         if (!on) camFrame = null
@@ -210,7 +235,7 @@ class RelayClient(
         send(
             JSONObject()
                 .put("t", "set").put("w", quality.w).put("q", quality.q).put("fps", quality.fps)
-                .put("mon", monitor).put("audio", !audio.muted).put("ar", quality.ar).put("ach", quality.ach)
+                .put("mon", monitor).put("audio", !audio.muted || recorder != null).put("ar", quality.ar).put("ach", quality.ach)
                 .put("cam", camOn).put("mic", micOn).put("micfilter", micFilterOn)
                 .put("camw", 640).put("camq", 50).put("camfps", 10)
         )
@@ -280,7 +305,7 @@ class RelayClient(
             if (buf.isEmpty()) return
             when (buf[0].toInt()) {
                 1 -> onVideo(buf)
-                2 -> audio.play(buf)
+                2 -> { audio.play(buf); recorder?.onAudio(buf) }
                 3 -> onCamera(buf)
                 4 -> micAudio.play(buf)
             }
@@ -297,6 +322,7 @@ class RelayClient(
         val bmp = runCatching { BitmapFactory.decodeByteArray(buf, 9, buf.size - 9) }.getOrNull() ?: run {
             send(JSONObject().put("t", "ack")); return
         }
+        recorder?.onFrame(bmp)
         frames++; bytes += buf.size
         val now = SystemClock.elapsedRealtime()
         val dt = now - statWindow
@@ -342,6 +368,8 @@ class RelayClient(
     fun close() {
         closed = true
         main.removeCallbacksAndMessages(null)
+        // Leaving while recording: finish the video in the background so it's kept.
+        recorder?.let { r -> recorder = null; recording = false; Thread { r.stop() }.start() }
         runCatching { ws?.close(1000, "bye") }
         ws = null
         audio.release()
