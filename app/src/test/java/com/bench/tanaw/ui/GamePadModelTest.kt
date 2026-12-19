@@ -53,7 +53,8 @@ class GamePadModelTest {
     /** No two default controls may overlap on a typical phone (dp sizes). */
     private fun assertNoOverlap(c: GamePadConfig, w: Float, h: Float) {
         val circles = listOf(Triple(c.stickX * w, c.stickY * h, c.stickSizeDp / 2f)) +
-            c.buttons.map { Triple(it.x * w, it.y * h, it.sizeDp / 2f) }
+            c.buttons.map { Triple(it.x * w, it.y * h, it.sizeDp / 2f) } +
+            listOf(Triple(c.recX * w, c.recY * h, GamePadConfig.REC_SIZE_DP / 2f))
         for (i in circles.indices) for (j in i + 1 until circles.size) {
             val (x1, y1, r1) = circles[i]; val (x2, y2, r2) = circles[j]
             val d = kotlin.math.hypot(x1 - x2, y1 - y2)
@@ -66,4 +67,13 @@ class GamePadModelTest {
     @Test fun portraitDefaultsDontPileUp() = assertNoOverlap(GamePadConfig.PORTRAIT_DEFAULT, 392f, 780f)
 
     @Test fun landscapeDefaultsDontPileUp() = assertNoOverlap(GamePadConfig(), 780f, 360f)
+
+    @Test fun oldSavedPortraitGetsPortraitRecSpot() {
+        // A layout saved before the Record button existed has no rx/ry keys.
+        val old = """{"up":"w","left":"a","down":"s","right":"d","sx":0.24,"sy":0.8,"ss":140,"buttons":[]}"""
+        val c = GamePadConfig.decode(old, GamePadConfig.PORTRAIT_DEFAULT)
+        assertEquals(GamePadConfig.PORTRAIT_DEFAULT.recX, c.recX)
+        assertEquals(GamePadConfig.PORTRAIT_DEFAULT.recY, c.recY)
+        assertTrue(c.showRec)
+    }
 }

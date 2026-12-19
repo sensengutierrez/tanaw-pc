@@ -390,7 +390,18 @@ fun ViewerScreen(
 
             // Game pad: W/A/S/D joystick + action buttons, editable keys/layout.
             if (gamepadOn && client.controlSupported) {
-                GamePadLayer(client, editing = gamepadEdit, onEditing = { gamepadEdit = it })
+                GamePadLayer(
+                    client, editing = gamepadEdit, onEditing = { gamepadEdit = it },
+                    onRecord = {
+                        if (client.recording) stopRec()
+                        else scope.launch {
+                            snackbar.showSnackbar(
+                                if (client.startRecording(context)) tr("Nagre-record…", "Recording…")
+                                else tr("Hindi masimulan — hintayin muna ang screen", "Couldn't start — wait for the screen first"),
+                            )
+                        }
+                    },
+                )
             }
 
             // On-screen keyboard (3 tabs), as a bottom overlay while control + keyboard on.

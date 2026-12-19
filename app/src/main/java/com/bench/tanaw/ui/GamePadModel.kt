@@ -29,12 +29,17 @@ data class GamePadConfig(
     val stickX: Float = 0.16f,
     val stickY: Float = 0.72f,
     val stickSizeDp: Int = 150,
+    /** Small Record button (start/stop screen recording while playing). */
+    val recX: Float = 0.75f,
+    val recY: Float = 0.58f,
+    val showRec: Boolean = true,
     val buttons: List<PadButton> = DEFAULT_BUTTONS,
 ) {
     fun encode(): String {
         val o = org.json.JSONObject()
             .put("up", up).put("left", left).put("down", down).put("right", right)
             .put("sx", stickX.toDouble()).put("sy", stickY.toDouble()).put("ss", stickSizeDp)
+            .put("rx", recX.toDouble()).put("ry", recY.toDouble()).put("rec", showRec)
         val arr = org.json.JSONArray()
         for (b in buttons) {
             arr.put(
@@ -58,17 +63,20 @@ data class GamePadConfig(
          */
         val PORTRAIT_DEFAULT = GamePadConfig(
             stickX = 0.24f, stickY = 0.80f, stickSizeDp = 140,
+            recX = 0.50f, recY = 0.92f,
             buttons = listOf(
                 PadButton("b1", "Space", "space", 0.84f, 0.76f, 66),
                 PadButton("b2", "E", "e", 0.64f, 0.86f, 66),
             ),
         )
 
+        const val REC_SIZE_DP = 48
+
         fun decode(s: String?, fallback: GamePadConfig = GamePadConfig()): GamePadConfig {
             if (s.isNullOrBlank()) return fallback
             return runCatching {
                 val o = org.json.JSONObject(s)
-                val d = GamePadConfig()
+                val d = fallback
                 val arr = o.optJSONArray("buttons")
                 val btns = if (arr == null) d.buttons else (0 until arr.length()).mapNotNull { i ->
                     val b = arr.optJSONObject(i) ?: return@mapNotNull null
@@ -85,6 +93,9 @@ data class GamePadConfig(
                     stickX = o.optDouble("sx", d.stickX.toDouble()).toFloat().coerceIn(0f, 1f),
                     stickY = o.optDouble("sy", d.stickY.toDouble()).toFloat().coerceIn(0f, 1f),
                     stickSizeDp = o.optInt("ss", d.stickSizeDp).coerceIn(100, 240),
+                    recX = o.optDouble("rx", d.recX.toDouble()).toFloat().coerceIn(0f, 1f),
+                    recY = o.optDouble("ry", d.recY.toDouble()).toFloat().coerceIn(0f, 1f),
+                    showRec = o.optBoolean("rec", d.showRec),
                     buttons = btns,
                 )
             }.getOrDefault(fallback)
