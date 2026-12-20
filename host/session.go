@@ -721,6 +721,10 @@ func (h *Host) camLoop(ctx context.Context, conn *websocket.Conn) {
 				if failures <= 3 || failures%20 == 0 {
 					logf("camera: %v", err)
 				}
+				// Tell the viewer WHY, instead of a camera box that never appears.
+				if failures == 1 || failures%20 == 0 {
+					_ = writeJSON(ctx, conn, map[string]any{"t": "note", "msg": cameraErrorText(err)})
+				}
 			}
 			running = false
 			setActive(false)

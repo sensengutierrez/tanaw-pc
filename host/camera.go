@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"math"
+	"strings"
 	"time"
 
 	"golang.org/x/image/draw"
@@ -115,4 +116,19 @@ func fakeCamera(ctx context.Context, deliver func(*image.RGBA)) error {
 		draw.Draw(img, image.Rect(cx-30, cy-30, cx+30, cy+30), image.NewUniform(color.RGBA{255, 230, 0, 255}), image.Point{}, draw.Src)
 		deliver(img)
 	}
+}
+
+// cameraErrorText turns a webcam open/read error into a short, actionable
+// Tagalog note for the viewer.
+func cameraErrorText(err error) string {
+	e := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(e, "0x80070005"):
+		return "Ayaw ibigay ng Windows ang camera. Sa PC: Settings › Privacy & security › Camera › i-on ang \"Camera access\" at \"Let desktop apps access your camera\"."
+	case strings.Contains(e, "0xc00d3704"), strings.Contains(e, "0xc00d3e85"), strings.Contains(e, "0x800700aa"), strings.Contains(e, "0x80070020"):
+		return "Ginagamit ng ibang app ang camera ng PC (hal. Zoom, Messenger, Camera app). Isara muna iyon, tapos i-on ulit ang Camera."
+	case strings.Contains(e, "walang nakitang webcam"):
+		return "Walang nakitang webcam sa PC. Tingnan kung nakasaksak o naka-enable ito sa Device Manager."
+	}
+	return "Hindi mabuksan ang camera ng PC: " + err.Error()
 }
