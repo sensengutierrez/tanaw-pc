@@ -339,29 +339,7 @@ fun ViewerScreen(
             // Floating webcam view from the PC, shown while the camera is on.
             val cam = client.camFrame
             if (client.camOn && cam != null) {
-                Box(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(10.dp)
-                        .fillMaxWidth(0.34f)
-                        .background(Color(0xCC000000), shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
-                        .padding(3.dp),
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Image(
-                            bitmap = cam.asImageBitmap(),
-                            contentDescription = tr("Camera ng ", "Camera of ") + device.name,
-                            modifier = Modifier.fillMaxWidth(),
-                            contentScale = ContentScale.FillWidth,
-                        )
-                        Text(
-                            tr("📷 Camera ng PC", "📷 PC camera"),
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
-                    }
-                }
+                CamPip(cam, tr("Camera ng ", "Camera of ") + device.name)
             }
             if (showHint) {
                 Text(
