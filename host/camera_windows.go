@@ -47,7 +47,7 @@ var (
 	mfMTDefaultStride         = ole.NewGUID("{644B4E48-1E02-4516-B0EB-C01CA9D49AC6}")
 	mfMediaTypeVideo          = ole.NewGUID("{73646976-0000-0010-8000-00AA00389B71}")
 	mfVideoFormatRGB32        = ole.NewGUID("{00000016-0000-0010-8000-00AA00389B71}")
-	iidIMFMediaSource         = ole.NewGUID("{279A808D-AEA7-4F66-A17F-F72938AFEA93}")
+	iidIMFMediaSource         = ole.NewGUID("{279A808D-AEC7-40C8-9C6B-A6B492C78A66}")
 )
 
 const (
