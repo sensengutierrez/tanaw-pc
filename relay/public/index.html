@@ -30,6 +30,8 @@
   /* PC webcam picture-in-picture (only while Camera is on). Click to resize. */
   #campip { display:none; position:absolute; right:12px; bottom:12px; width:240px; border-radius:10px; border:2px solid var(--accent); background:#000; box-shadow:0 4px 18px #0008; cursor:pointer; z-index:2; }
   #campip.big { width:480px; }
+  button.dim { opacity:.45; }
+  #ver { color:var(--muted); font-size:11px; margin-left:8px; }
   button.active { background:var(--accent); color:#fff; }
   #overlay { white-space:pre-line; position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:24px; color:var(--muted); pointer-events:none; }
   #bar { display:flex; gap:8px; align-items:center; padding:8px; padding-bottom:max(8px, env(safe-area-inset-bottom)); background:var(--panel); border-top:1px solid var(--line); overflow-x:auto; }
@@ -70,11 +72,12 @@
     <select id="mon" aria-label="Monitor"></select>
     <button class="ghost" id="snd" title="Tunog">🔊</button>
     <button class="ghost" id="ctl" title="Remote control (mouse/keyboard) — i-click para i-on/off" style="display:none">🖱️ Control</button>
-    <button class="ghost" id="cam" title="Camera ng PC (may pulang badge sa PC habang naka-on)" style="display:none">📷 Camera</button>
-    <button class="ghost" id="mic" title="Mic ng PC (may pulang badge sa PC habang naka-on)" style="display:none">🎤 Mic</button>
+    <button class="ghost" id="cam" title="Camera ng PC (may pulang badge sa PC habang naka-on)">📷 Camera</button>
+    <button class="ghost" id="mic" title="Mic ng PC (may pulang badge sa PC habang naka-on)">🎤 Mic</button>
     <button class="ghost" id="fit">Fit</button>
     <button class="ghost" id="full">⛶</button>
     <span id="stat"><span class="dot" id="dot"></span><span id="stattext">—</span></span>
+    <span id="ver">viewer 2026-12-20</span>
   </div>
 </div>
 
@@ -118,7 +121,7 @@
   $("full").onclick = () => { document.fullscreenElement ? document.exitFullscreen() : $("viewer").requestFullscreen?.(); };
 
   // ---- PC webcam + mic (off by default; the PC shows a red badge while on) ----
-  let camOn = false, micOn = false, camUrl = null;
+  let camOn = false, micOn = false, camUrl = null, camOk = false, micOk = false;
   function setCam(on) {
     camOn = on; $("cam").classList.toggle("active", on);
     if (!on) { $("campip").style.display = "none"; }
@@ -129,8 +132,15 @@
     if (on) audioUnlock();
     sendSettings();
   }
-  $("cam").onclick = () => setCam(!camOn);
-  $("mic").onclick = () => setMic(!micOn);
+  const NO_CAM = "Walang webcam na nakikita ang TanawPC sa PC na ito. Tingnan kung nakasaksak ang camera, at sa PC: Settings › Privacy & security › Camera › i-on ang \"Let desktop apps access your camera\".";
+  const NO_MIC = "Walang mic na nakikita ang TanawPC sa PC na ito. Sa PC: Settings › Privacy & security › Microphone › i-on ang \"Let desktop apps access your microphone\".";
+  $("cam").onclick = () => camOk ? setCam(!camOn) : overlayFlash(NO_CAM);
+  $("mic").onclick = () => micOk ? setMic(!micOn) : overlayFlash(NO_MIC);
+  let flashT = 0;
+  function overlayFlash(msg) {
+    overlay(msg); clearTimeout(flashT);
+    flashT = setTimeout(() => { if ($("overlay").textContent === msg) overlay(""); }, 6000);
+  }
   $("campip").onclick = () => $("campip").classList.toggle("big");
   function onCam(buf) {
     if (!camOn) return;
@@ -235,7 +245,7 @@
     ctlOk = false; setControl(false);
     $("ctl").style.display = "none";
     camOn = micOn = false; $("cam").classList.remove("active"); $("mic").classList.remove("active");
-    $("campip").style.display = "none"; $("cam").style.display = $("mic").style.display = "none";
+    $("campip").style.display = "none";
     clearTimeout(reconnectTimer);
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
     $("viewer").style.display = "none";
@@ -299,8 +309,8 @@
         ctlOk = !!(m.info && m.info.control);
         $("ctl").style.display = ctlOk ? "" : "none";
         setControl(ctlOk && ctlWant);
-        $("cam").style.display = m.info && m.info.cam ? "" : "none";
-        $("mic").style.display = m.info && m.info.mic ? "" : "none";
+        camOk = !!(m.info && m.info.cam); micOk = !!(m.info && m.info.mic);
+        $("cam").classList.toggle("dim", !camOk); $("mic").classList.toggle("dim", !micOk);
         sendSettings();
         break;
       }
