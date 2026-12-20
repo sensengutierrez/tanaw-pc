@@ -38,6 +38,9 @@ var (
 	mfDevsourceAttrSourceType = ole.NewGUID("{C60AC5FE-252A-478F-A0EF-BC8FA5F7CAD3}")
 	mfDevsourceVidcap         = ole.NewGUID("{8AC3587A-4AE7-42D8-99E0-0A6013EEF90F}")
 	mfEnableVideoProcessing   = ole.NewGUID("{FB394F3D-CCF1-42EE-BBB3-F9B845D5681D}")
+	// MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING: decoder + colour
+	// converter chain (handles MJPG/NV12 webcams the legacy flag can reject).
+	mfEnableAdvancedVideoProc = ole.NewGUID("{0F81DA2C-B537-4672-A8B2-A681B17307A3}")
 	mfMTMajorType             = ole.NewGUID("{48EBA18E-F8C9-4687-BF11-0A74C9F96A8F}")
 	mfMTSubtype               = ole.NewGUID("{F7E34C9A-42E8-4714-B74B-CB29D72C35E5}")
 	mfMTFrameSize             = ole.NewGUID("{1652C33D-D6B2-4012-B834-72030849A37D}")
@@ -79,6 +82,15 @@ func hr(r uintptr, what string) error {
 // default webcam, delivering RGB32, plus the frame width/height and byte stride
 // (stride<0 means the image is stored bottom-up). The caller must call cleanup.
 func openCamera() (reader uintptr, w, h, stride int, cleanup func(), err error) {
+	reader, w, h, stride, cleanup, err = openCameraWith(mfEnableAdvancedVideoProc)
+	if err == nil {
+		return
+	}
+	logf("camera: advanced video processing failed (%v), trying the basic converter", err)
+	return openCameraWith(mfEnableVideoProcessing)
+}
+
+func openCameraWith(procAttr *ole.GUID) (reader uintptr, w, h, stride int, cleanup func(), err error) {
 	if e := procMFStartup.Find(); e != nil {
 		return 0, 0, 0, 0, nil, fmt.Errorf("Media Foundation not available: %w", e)
 	}
@@ -133,7 +145,7 @@ func openCamera() (reader uintptr, w, h, stride int, cleanup func(), err error) 
 	// Reader attributes: enable the video processor so we can demand RGB32.
 	var rattrs uintptr
 	procMFCreateAttributes.Call(uintptr(unsafe.Pointer(&rattrs)), 1)
-	vcall(rattrs, 21, uintptr(unsafe.Pointer(mfEnableVideoProcessing)), 1) // SetUINT32 (slot 21)
+	vcall(rattrs, 21, uintptr(unsafe.Pointer(procAttr)), 1) // SetUINT32 (slot 21)
 
 	var rd uintptr
 	rr, _, _ := procMFCreateSourceReaderFromMedia.Call(source, rattrs, uintptr(unsafe.Pointer(&rd)))
@@ -200,13 +212,47 @@ func cameraAvailable() bool {
 		}
 	}
 	defer ole.CoUninitialize()
-	rd, _, _, _, cleanup, err := openCamera()
+	// Only COUNT the webcams here. Opening one (as before) fails whenever
+	// another app is using it, or for formats the converter rejects, and the
+	// viewer then hid the Camera button saying "no webcam". Real open errors
+	// now surface when the viewer turns the camera on.
+	n, err := cameraDeviceCount()
 	if err != nil {
+		logf("camera probe: %v", err)
 		return false
 	}
-	_ = rd
-	cleanup()
-	return true
+	logf("camera probe: %d webcam(s) found", n)
+	return n > 0
+}
+
+// cameraDeviceCount lists video-capture devices without opening any.
+func cameraDeviceCount() (int, error) {
+	if e := procMFStartup.Find(); e != nil {
+		return 0, fmt.Errorf("Media Foundation not available: %w", e)
+	}
+	if r, _, _ := procMFStartup.Call(uintptr(mfVersion), uintptr(mfStartupNoSocket)); int32(r) < 0 {
+		return 0, hr(r, "MFStartup")
+	}
+	defer procMFShutdown.Call()
+	var attrs uintptr
+	if r, _, _ := procMFCreateAttributes.Call(uintptr(unsafe.Pointer(&attrs)), 1); int32(r) < 0 {
+		return 0, hr(r, "MFCreateAttributes")
+	}
+	vcall(attrs, 24, uintptr(unsafe.Pointer(mfDevsourceAttrSourceType)), uintptr(unsafe.Pointer(mfDevsourceVidcap)))
+	var devices uintptr
+	var count uint32
+	r, _, _ := procMFEnumDeviceSources.Call(attrs, uintptr(unsafe.Pointer(&devices)), uintptr(unsafe.Pointer(&count)))
+	release(attrs)
+	if int32(r) < 0 {
+		return 0, hr(r, "MFEnumDeviceSources")
+	}
+	for i := uint32(0); i < count; i++ {
+		release(*(*uintptr)(unsafe.Pointer(devices + uintptr(i)*ptrSize)))
+	}
+	if devices != 0 {
+		procCoTaskMemFree.Call(devices)
+	}
+	return int(count), nil
 }
 
 // captureCamera reads webcam frames and delivers each as an *image.RGBA until
