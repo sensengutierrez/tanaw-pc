@@ -27,6 +27,9 @@
   #stage.actual #screen { max-width:none; max-height:none; }
   /* The PC now draws its own cursor into the frame, so this overlay stays hidden. */
   #cursor { display:none; }
+  /* PC webcam picture-in-picture (only while Camera is on). Click to resize. */
+  #campip { display:none; position:absolute; right:12px; bottom:12px; width:240px; border-radius:10px; border:2px solid var(--accent); background:#000; box-shadow:0 4px 18px #0008; cursor:pointer; z-index:2; }
+  #campip.big { width:480px; }
   button.active { background:var(--accent); color:#fff; }
   #overlay { white-space:pre-line; position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:24px; color:var(--muted); pointer-events:none; }
   #bar { display:flex; gap:8px; align-items:center; padding:8px; padding-bottom:max(8px, env(safe-area-inset-bottom)); background:var(--panel); border-top:1px solid var(--line); overflow-x:auto; }
@@ -55,6 +58,7 @@
     <img id="screen" alt="PC screen" draggable="false">
     <div id="cursor"></div>
     <div id="overlay">Kumokonekta…</div>
+    <img id="campip" alt="PC camera" title="Camera ng PC (i-click para lumaki/lumiit)" draggable="false">
   </div>
   <div id="bar">
     <button class="ghost" id="back" title="Disconnect">✕</button>
@@ -66,6 +70,8 @@
     <select id="mon" aria-label="Monitor"></select>
     <button class="ghost" id="snd" title="Tunog">🔊</button>
     <button class="ghost" id="ctl" title="Remote control (mouse/keyboard) — i-click para i-on/off" style="display:none">🖱️ Control</button>
+    <button class="ghost" id="cam" title="Camera ng PC (may pulang badge sa PC habang naka-on)" style="display:none">📷 Camera</button>
+    <button class="ghost" id="mic" title="Mic ng PC (may pulang badge sa PC habang naka-on)" style="display:none">🎤 Mic</button>
     <button class="ghost" id="fit">Fit</button>
     <button class="ghost" id="full">⛶</button>
     <span id="stat"><span class="dot" id="dot"></span><span id="stattext">—</span></span>
@@ -110,6 +116,30 @@
   };
   $("fit").onclick = () => { const a = $("stage").classList.toggle("actual"); $("fit").textContent = a ? "1:1" : "Fit"; placeCursor(); };
   $("full").onclick = () => { document.fullscreenElement ? document.exitFullscreen() : $("viewer").requestFullscreen?.(); };
+
+  // ---- PC webcam + mic (off by default; the PC shows a red badge while on) ----
+  let camOn = false, micOn = false, camUrl = null;
+  function setCam(on) {
+    camOn = on; $("cam").classList.toggle("active", on);
+    if (!on) { $("campip").style.display = "none"; }
+    sendSettings();
+  }
+  function setMic(on) {
+    micOn = on; $("mic").classList.toggle("active", on);
+    if (on) audioUnlock();
+    sendSettings();
+  }
+  $("cam").onclick = () => setCam(!camOn);
+  $("mic").onclick = () => setMic(!micOn);
+  $("campip").onclick = () => $("campip").classList.toggle("big");
+  function onCam(buf) {
+    if (!camOn) return;
+    const url = URL.createObjectURL(new Blob([new Uint8Array(buf, 5)], { type: "image/jpeg" }));
+    const pip = $("campip");
+    pip.onload = () => { if (camUrl) URL.revokeObjectURL(camUrl); camUrl = url; pip.style.display = "block"; };
+    pip.onerror = () => URL.revokeObjectURL(url);
+    pip.src = url;
+  }
 
   // ---- Remote control (PC-to-PC / any browser): mouse + keyboard ----
   let ctlOn = false, ctlOk = false, lastMove = 0;
@@ -204,6 +234,8 @@
     wantOpen = false;
     ctlOk = false; setControl(false);
     $("ctl").style.display = "none";
+    camOn = micOn = false; $("cam").classList.remove("active"); $("mic").classList.remove("active");
+    $("campip").style.display = "none"; $("cam").style.display = $("mic").style.display = "none";
     clearTimeout(reconnectTimer);
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
     $("viewer").style.display = "none";
@@ -241,7 +273,7 @@
   function sendSettings() {
     const q = QUALITY[$("quality").value] || QUALITY.mid;
     const mon = parseInt($("mon").value || "0", 10);
-    sendJ({ t: "set", w: q.w, q: q.q, fps: q.fps, mon, audio: soundOn, ar: q.ar, ach: q.ach });
+    sendJ({ t: "set", w: q.w, q: q.q, fps: q.fps, mon, audio: soundOn, ar: q.ar, ach: q.ach, cam: camOn, mic: micOn, micrate: 16000 });
   }
 
   function onMessage(ev) {
@@ -267,6 +299,8 @@
         ctlOk = !!(m.info && m.info.control);
         $("ctl").style.display = ctlOk ? "" : "none";
         setControl(ctlOk && ctlWant);
+        $("cam").style.display = m.info && m.info.cam ? "" : "none";
+        $("mic").style.display = m.info && m.info.mic ? "" : "none";
         sendSettings();
         break;
       }
@@ -282,7 +316,9 @@
   // Binary frame: [1][u16 w][u16 h][i16 cx][i16 cy] + JPEG
   function onFrame(buf) {
     const dv = new DataView(buf);
-    if (dv.getUint8(0) === 2) return onAudio(dv, buf);
+    if (dv.getUint8(0) === 2) return onAudio(dv, buf, soundOn, sysQ);
+    if (dv.getUint8(0) === 3) return onCam(buf);
+    if (dv.getUint8(0) === 4) return onAudio(dv, buf, micOn, micQ);
     if (dv.getUint8(0) !== 1) return;
     frameW = dv.getUint16(1); frameH = dv.getUint16(3);
     const cx = dv.getInt16(5), cy = dv.getInt16(7);
@@ -312,7 +348,8 @@
   function placeCursor() {}
 
   // ---- Sound: [2][u8 channels][u32 rate][µ-law samples] ----
-  let actx = null, playAt = 0;
+  let actx = null;
+  const sysQ = { at: 0 }, micQ = { at: 0 }; // separate play clocks: PC sound and PC mic
   const MULAW = new Float32Array(256);
   for (let i = 0; i < 256; i++) {
     const u = ~i & 0xff, sign = u & 0x80, exp = (u >> 4) & 7, mant = u & 0x0f;
@@ -325,8 +362,8 @@
       if (actx.state === "suspended") actx.resume();
     } catch (_) {}
   }
-  function onAudio(dv, buf) {
-    if (!soundOn || !actx) return;
+  function onAudio(dv, buf, on, q) {
+    if (!on || !actx) return;
     const ch = dv.getUint8(1), rate = dv.getUint32(2);
     const data = new Uint8Array(buf, 6);
     const frames = Math.floor(data.length / ch);
@@ -340,12 +377,12 @@
     src.buffer = ab; src.connect(actx.destination);
     const now = actx.currentTime;
     // Keep ~150 ms of buffer; if we fell behind or drifted too far ahead, resync.
-    if (playAt < now + 0.05 || playAt > now + 0.6) playAt = now + 0.15;
-    src.start(playAt);
-    playAt += ab.duration;
+    if (q.at < now + 0.05 || q.at > now + 0.6) q.at = now + 0.15;
+    src.start(q.at);
+    q.at += ab.duration;
   }
   // If the phone suspended audio (screen off etc), a tap brings it back.
-  document.addEventListener("pointerdown", () => { if (soundOn) audioUnlock(); });
+  document.addEventListener("pointerdown", () => { if (soundOn || micOn) audioUnlock(); });
 
   // Just scanned a QR, or paired before? Connect right away, nothing to type.
   if ((connect[2] || (saved.id && saved.pw)) && !location.hash.includes("logout")) {
