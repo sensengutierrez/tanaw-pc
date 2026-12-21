@@ -72,6 +72,10 @@ fun DeviceListScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Panel, scrolledContainerColor = Panel),
                 actions = {
+                    // Always-visible QR scan, so adding another PC never depends on the FAB.
+                    IconButton(onClick = { scan() }) {
+                        Icon(Icons.Default.QrCodeScanner, tr("I-scan ang QR", "Scan QR"))
+                    }
                     IconButton(onClick = { showSettings = true }) {
                         Icon(Icons.Default.Settings, tr("Mga setting", "Settings"))
                     }
