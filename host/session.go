@@ -99,6 +99,14 @@ func (h *Host) SetLang(lang string) error {
 	return saveConfig(h.cfg)
 }
 
+// SetHotkey saves the open-window hotkey digit sequence (Ctrl + these digits).
+func (h *Host) SetHotkey(seq string) error {
+	h.cfgMu.Lock()
+	defer h.cfgMu.Unlock()
+	h.cfg.Hotkey = sanitizeHotkey(seq)
+	return saveConfig(h.cfg)
+}
+
 func (h *Host) lang() string {
 	h.cfgMu.Lock()
 	defer h.cfgMu.Unlock()

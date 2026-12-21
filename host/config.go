@@ -23,10 +23,35 @@ type Config struct {
 	Control *bool `json:"control,omitempty"`
 	// Lang is the tray menu language: "tl" (Tagalog, default) or "en" (English).
 	Lang string `json:"lang,omitempty"`
+	// Hotkey is the digit sequence typed while Ctrl is held to open the window
+	// (there is no tray icon). Empty means the default, "5253".
+	Hotkey string `json:"hotkey,omitempty"`
 }
 
 // ControlEnabled reports whether remote mouse/keyboard control is allowed.
 func (c *Config) ControlEnabled() bool { return c.Control == nil || *c.Control }
+
+// HotkeyOrDefault returns the open-window hotkey digits, sanitized to 2..8
+// digits, defaulting to "5253".
+func (c *Config) HotkeyOrDefault() string { return sanitizeHotkey(c.Hotkey) }
+
+// sanitizeHotkey keeps only digits, caps at 8, and falls back to "5253" when
+// fewer than 2 remain (too short to be a deliberate sequence).
+func sanitizeHotkey(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r >= '0' && r <= '9' {
+			b.WriteByte(byte(r))
+			if b.Len() == 8 {
+				break
+			}
+		}
+	}
+	if b.Len() < 2 {
+		return "5253"
+	}
+	return b.String()
+}
 
 // LangOrDefault returns the tray language, defaulting to Tagalog.
 func (c *Config) LangOrDefault() string {
