@@ -237,6 +237,7 @@ func runTray(ctx context.Context, app *App) {
 		controlItem := settings.AddSubMenuItemCheckbox("", "", app.host.controlEnabled())
 		adminItem := settings.AddSubMenuItem("", "")
 		autoItem := settings.AddSubMenuItemCheckbox("", "", autostartEnabled())
+		watchdogItem := settings.AddSubMenuItemCheckbox("", "", watchdogEnabled())
 		openLogs := systray.AddMenuItem("", "")
 		systray.AddSeparator()
 		quit := systray.AddMenuItem("", "")
@@ -309,8 +310,14 @@ func runTray(ctx context.Context, app *App) {
 				adminItem.Enable()
 			}
 			autoItem.SetTitle(T("Kusang magbukas pag nag-login", "Start automatically on login"))
+			watchdogItem.SetTitle(T("Panatilihing bukas (auto-restart)", "Keep running (auto-restart)"))
+			watchdogItem.SetTooltip(T("Kusang bubuksan ulit ang TanawPC kapag na-sara o na-crash, para laging kaya mo itong ma-access sa phone. I-uncheck para tunay na mapatay.", "Automatically restarts TanawPC if it is closed or crashes, so your phone can always reach it. Uncheck to let it stay closed."))
 			openLogs.SetTitle(T("Buksan ang folder ng log", "Open the log folder"))
-			quit.SetTitle(T("Isara ang TanawPC", "Close TanawPC"))
+			if watchdogEnabled() {
+				quit.SetTitle(T("Isara (babalik — i-off muna ang auto-restart para tuluyan)", "Close (will restart — turn off auto-restart first to stop fully)"))
+			} else {
+				quit.SetTitle(T("Isara ang TanawPC", "Close TanawPC"))
+			}
 			renderStatus(lastStatus)
 		}
 		applyLang()
@@ -407,6 +414,18 @@ func runTray(ctx context.Context, app *App) {
 					} else {
 						autoItem.Uncheck()
 					}
+				case <-watchdogItem.ClickedCh:
+					on := !watchdogItem.Checked()
+					if err := setWatchdog(on); err != nil {
+						logf("watchdog toggle: %v", err)
+						continue
+					}
+					if on {
+						watchdogItem.Check()
+					} else {
+						watchdogItem.Uncheck()
+					}
+					applyLang() // the Close label depends on the watchdog state
 				case <-openLogs.ClickedCh:
 					_ = exec.Command("explorer", dataDir()).Start()
 				case <-quit.ClickedCh:

@@ -110,6 +110,8 @@ func main() {
 	// entry with an uninstaller. Idempotent; skips once registered for this version.
 	if !*headless {
 		registerInstalled()
+		// Keep TanawPC reachable: a scheduled task relaunches it if it ever stops.
+		ensureWatchdog()
 	}
 
 	cfg, created, err := loadConfig()

@@ -8,3 +8,9 @@ package main
 func registerInstalled()  {}
 func uninstallCleanup()   {}
 func showRunningBalloon() {}
+
+// Watchdog (auto-restart scheduled task) is Windows-only.
+func ensureWatchdog()        {}
+func watchdogEnabled() bool  { return false }
+func setWatchdog(bool) error { return nil }
+func removeWatchdog()        {}
