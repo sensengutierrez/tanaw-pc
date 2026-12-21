@@ -3,11 +3,11 @@
 Tingnan (at pakinggan) ang screen ng Windows PC mo mula sa phone, kahit nasa ibang lugar ka.
 
 ```
- Windows PC (TanawPC.exe, nasa tray)  ──wss──▶  Relay (Cloudflare, libre)  ◀──wss──  Phone (browser ngayon, APK sunod)
+ Windows PC (TanawPC.exe, background)  ──wss──▶  Relay (Cloudflare, libre)  ◀──wss──  Phone (browser ngayon, APK sunod)
 ```
 
 - **host/**: ang Windows program (Go, isang `.exe`, walang installer, walang admin).
-  - Naka-tago sa tray (icon na mata sa may orasan). Walang popup.
+  - Tumatakbo sa background, walang tray icon. Makikita at mapapatay sa Task Manager bilang "TanawPC". Walang popup.
   - Kusang nagbubukas pag nag-login ka sa Windows, at kusang nagre-reconnect pag nagising mula sa sleep o nagpalit ng Wi-Fi.
   - Nagse-stream lang ng screen at tunog **habang may nanonood** (nagiging pula ang icon), kaya tipid sa data at CPU.
   - Kusang nag-a-update mula sa GitHub Releases (sinusuri ang SHA-256 bago palitan).
@@ -18,8 +18,8 @@ Tingnan (at pakinggan) ang screen ng Windows PC mo mula sa phone, kahit nasa iba
 ## Paano gamitin
 
 1. I-download ang `TanawPC.exe` sa [Releases](../../releases/latest) at i-double-click sa PC. Kokopyahin nito ang sarili sa
-   `%LOCALAPPDATA%\Programs\TanawPC` at magsisimula sa tray.
-2. I-click ang icon na mata sa tray: makikita mo ang **PC ID** at **Password** (i-click para kopyahin).
+   `%LOCALAPPDATA%\Programs\TanawPC` at bubukas ang window ng TanawPC.
+2. Sa window ng TanawPC (buksan ulit anumang oras gamit ang TanawPC shortcut sa Start/Desktop): makikita mo ang **PC ID** at **Password** (may Kopyahin button).
 3. Sa phone, buksan ang relay URL (hal. `https://tanaw-relay.<pangalan-mo>.workers.dev`), ilagay ang ID at password, Kumonekta.
    Natatandaan ito ng phone, kaya sa susunod diretso na.
 
@@ -40,13 +40,13 @@ Mga limitasyon ngayon: tinitingnan lang (walang mouse/keyboard control pa), at g
 ## Paglabas ng bagong bersyon
 
 Palitan ang numero sa `host/VERSION` (hal. `0.1.0` → `0.1.1`) at i-push sa `main`. Gagawa ang CI ng GitHub Release na may EXE at APK, at
-kusang mag-a-update ang mga PC (at phone) sa loob ng mga 6 na oras (o agad, gamit ang "Mag-check ng update" sa tray).
+kusang mag-a-update ang mga PC (at phone) sa loob ng mga 6 na oras (o agad, gamit ang "Mag-check ng update" sa window ng TanawPC).
 
 ## Android app
 
-**PC-to-PC:** sa PC na pang-kontrol, buksan ang **TanawPC Viewer** (shortcut sa Desktop/Start, o "Buksan ang TanawPC Viewer" sa tray) — sariling window ito, hindi browser. Kung pang-kontrol lang ang PC at ayaw mong maging host ito, i-download ang `TanawViewer.exe` at i-double-click lang (walang install).
+**PC-to-PC:** sa PC na pang-kontrol, buksan ang **TanawPC Viewer** (shortcut sa Desktop/Start, o "Kontrolin ang ibang PC" sa window ng TanawPC) — sariling window ito, hindi browser. Kung pang-kontrol lang ang PC at ayaw mong maging host ito, i-download ang `TanawViewer.exe` at i-double-click lang (walang install).
 
-I-download ang `TanawPC.apk` sa [Releases](../../releases/latest) at i-install (kailangan payagan ang "Install unknown apps" para sa browser/files app). Sa app: i-scan ang QR sa tray ng PC, o idagdag ang ID + password nang manu-mano. Auto-update ito gaya ng EXE.
+I-download ang `TanawPC.apk` sa [Releases](../../releases/latest) at i-install (kailangan payagan ang "Install unknown apps" para sa browser/files app). Sa app: i-scan ang QR ("Ipakita ang QR code" sa window ng TanawPC), o idagdag ang ID + password nang manu-mano. Auto-update ito gaya ng EXE.
 
 Signing (para sa CI): idagdag sa repo secrets ang `SIGNING_KEYSTORE_B64` (base64 ng keystore) at `SIGNING_PASSWORD`. Kung wala, lalaktawan ang APK pero gagawin pa rin ang EXE release.
 

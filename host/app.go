@@ -7,7 +7,7 @@ import (
 	"sync"
 )
 
-// App ties the host connection, the tray and the updater together.
+// App ties the host connection, the settings window and the updater together.
 type App struct {
 	cfg    *Config
 	host   *Host
@@ -68,6 +68,6 @@ func (a *App) applyUpdate(newPath, tag string) {
 		return
 	}
 	a.cancel()
-	quitTray()
+	quitUI()
 	os.Exit(0)
 }

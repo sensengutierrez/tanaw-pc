@@ -11,16 +11,17 @@ import (
 	"os/exec"
 )
 
-func isConsole() bool                { return true }
-func prepareCapture()                {}
-func cursorPos() (int, int, bool)    { return 0, 0, false }
+func isConsole() bool                                   { return true }
+func prepareCapture()                                   {}
+func cursorPos() (int, int, bool)                       { return 0, 0, false }
 func singleInstance(waitForRelease bool) (func(), bool) { return func() {}, true }
-func releaseSingleInstance()         {}
-func installIfNeeded() (bool, error) { return false, nil }
-func setAutostart(on bool) error     { return nil }
-func detach(cmd *exec.Cmd)           {}
-func quitTray()                      {}
-func runTray(ctx context.Context, app *App) {
+func releaseSingleInstance()                            {}
+func installIfNeeded() (bool, error)                    { return false, nil }
+func setAutostart(on bool) error                        { return nil }
+func detach(cmd *exec.Cmd)                              {}
+func quitUI()                                           {}
+func showExistingWindow() bool                          { return false }
+func runUI(ctx context.Context, app *App, show bool) {
 	<-ctx.Done()
 }
 

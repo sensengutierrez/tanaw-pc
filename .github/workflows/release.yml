@@ -70,6 +70,12 @@ jobs:
           GOOS=windows go vet -unsafeptr=false ./...
           go test ./...
           mkdir -p ../dist
+          # Version resource + logo, so Windows Task Manager lists the process as
+          # "TanawPC" with its icon (there is no tray icon any more).
+          go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64 --manifest gui \
+            --icon winres/icon.png --product-name TanawPC --file-description TanawPC \
+            --file-version ${{ steps.ver.outputs.name }} --product-version ${{ steps.ver.outputs.name }} \
+            --copyright "Bench" --original-filename TanawPC.exe --out rsrc
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
             -ldflags "-s -w -H windowsgui -X main.version=${{ steps.ver.outputs.name }} -X main.defaultRelay=${{ steps.relay.outputs.url }} -X main.updateRepo=${{ github.repository }}" \
             -o ../dist/TanawPC.exe .

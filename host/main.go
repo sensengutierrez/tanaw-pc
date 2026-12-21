@@ -44,14 +44,14 @@ func setupLog() {
 }
 
 func main() {
-	headless := flag.Bool("headless", false, "no tray icon (for testing)")
+	headless := flag.Bool("headless", false, "no window, log only (for testing)")
 	relay := flag.String("relay", "", "relay URL override, e.g. https://tanaw-relay.example.workers.dev")
 	noInstall := flag.Bool("no-install", false, "run from here without copying to the install folder")
 	uninstall := flag.Bool("uninstall", false, "remove auto-start and quit")
 	showVersion := flag.Bool("version", false, "print version")
 	flag.Bool("updated", false, "set after an auto-update restart")
 	autostart := flag.Bool("autostart", false, "set when Windows starts us at login")
-	relaunchAdmin := flag.Bool("relaunch-admin", false, "set when restarted elevated via the tray")
+	relaunchAdmin := flag.Bool("relaunch-admin", false, "set when restarted elevated from the settings window")
 	viewer := flag.Bool("viewer", false, "open the viewer window to watch/control another PC")
 	flag.Parse()
 
@@ -96,10 +96,11 @@ func main() {
 	release, ok := singleInstance(*relaunchAdmin)
 	if !ok {
 		logf("another TanawPC is already running")
-		// If the user launched us by hand (e.g. from the new shortcut), tell them
-		// it is already running and lives in the tray, instead of looking dead.
-		if !*autostart && !*relaunchAdmin {
-			showRunningBalloon()
+		// Launched by hand (Start menu / Desktop shortcut) while already running:
+		// bring up the running copy's settings window instead of looking dead.
+		// The watchdog and login start use --autostart and stay silent.
+		if !*autostart {
+			showExistingWindow()
 		}
 		return
 	}
@@ -142,7 +143,11 @@ func main() {
 		<-ctx.Done()
 		return
 	}
-	runTray(ctx, app) // blocks until Quit
+	// No tray icon: TanawPC runs in the background and is seen/ended in Task
+	// Manager as "TanawPC". The settings window opens only on a manual launch
+	// (or right after "Run as Administrator"), never by itself at login.
+	updated := flagSet("updated")
+	runUI(ctx, app, (!*autostart && !updated) || *relaunchAdmin) // blocks until closed
 }
 
 // isViewerExe: the release also ships this same program as TanawViewer.exe,
@@ -163,4 +168,15 @@ func viewerStartURL(override string) string {
 	}
 	r := cfg.RelayURL()
 	return strings.TrimRight(r, "/") + "/"
+}
+
+// flagSet reports whether a boolean flag was given on the command line.
+func flagSet(name string) bool {
+	set := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			set = true
+		}
+	})
+	return set
 }

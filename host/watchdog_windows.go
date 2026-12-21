@@ -14,12 +14,12 @@ import (
 
 // The watchdog keeps the host reachable: a per-user Windows Scheduled Task
 // relaunches TanawPC whenever it is not running (after a crash, a reboot, or
-// even a deliberate "Close" from the tray — Bench asked for it to come back on
+// even a deliberate "Close" or "End task" in Task Manager — Bench asked for it to come back on
 // its own so the phone can always connect). It launches the installed copy with
 // --autostart, which exits silently (no balloon) if an instance is already up,
 // so running it every minute is harmless.
 //
-// It stays honestly controllable: a tray toggle ("Keep running") turns it off,
+// It stays honestly controllable: a checkbox in the TanawPC window ("Keep running") turns it off,
 // and uninstall removes it. Once off, it is not re-added on the next update.
 
 const watchdogTaskName = "TanawPC Watchdog"
@@ -51,7 +51,7 @@ func ensureWatchdog() {
 	}
 }
 
-// setWatchdog is the tray toggle: on re-creates the task and clears the opt-out
+// setWatchdog is the window checkbox: on re-creates the task and clears the opt-out
 // marker; off deletes the task and remembers the choice.
 func setWatchdog(on bool) error {
 	if on {
