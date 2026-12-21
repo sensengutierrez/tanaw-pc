@@ -161,30 +161,6 @@ func uninstallCleanup() {
 	_ = cmd.Start()
 }
 
-// showRunningBalloon pops a tray balloon when the user launches TanawPC (e.g.
-// from the new shortcut) while it is already running, so they learn it lives in
-// the system tray rather than wondering why "nothing happened". It uses a throw-
-// away NotifyIcon via PowerShell and runs detached so it never blocks startup.
-func showRunningBalloon() {
-	ico := iconPath()
-	iconExpr := "[System.Drawing.SystemIcons]::Information"
-	if _, err := os.Stat(ico); err == nil {
-		iconExpr = fmt.Sprintf("(New-Object System.Drawing.Icon('%s'))", psQuote(ico))
-	}
-	title := "TanawPC"
-	msg := "Tumatakbo na ang TanawPC — nasa system tray (i-klik ang ^ sa kanan-baba). / TanawPC is already running in the system tray."
-	script := fmt.Sprintf(
-		"Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; "+
-			"$n = New-Object System.Windows.Forms.NotifyIcon; $n.Icon = %s; $n.Visible = $true; "+
-			"$n.ShowBalloonTip(5000, '%s', '%s', [System.Windows.Forms.ToolTipIcon]::Info); "+
-			"Start-Sleep -Seconds 6; $n.Dispose()",
-		iconExpr, psQuote(title), psQuote(msg),
-	)
-	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW | 0x00000008 /* DETACHED_PROCESS */}
-	_ = cmd.Start()
-}
-
 func runPowerShellHidden(script string) error {
 	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}

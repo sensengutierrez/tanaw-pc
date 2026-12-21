@@ -3,7 +3,6 @@ module github.com/sensengutierrez/tanaw-pc/host
 go 1.26.0
 
 require (
-	fyne.io/systray v1.12.2
 	github.com/atotto/clipboard v0.1.4
 	github.com/coder/websocket v1.8.16
 	github.com/go-ole/go-ole v1.3.0
