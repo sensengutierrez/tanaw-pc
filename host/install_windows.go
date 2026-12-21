@@ -144,6 +144,7 @@ func removeUninstallKey() {
 // exe runs from it): the cmd waits, kills any running TanawPC, and removes the
 // install and data folders.
 func uninstallCleanup() {
+	removeWatchdog() // stop it relaunching us mid-uninstall
 	removeShortcuts()
 	removeUninstallKey()
 	_ = setAutostart(false)
