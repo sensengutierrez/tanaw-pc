@@ -77,7 +77,7 @@
     <button class="ghost" id="fit">Fit</button>
     <button class="ghost" id="full">⛶</button>
     <span id="stat"><span class="dot" id="dot"></span><span id="stattext">—</span></span>
-    <span id="ver">viewer 2026-12-20</span>
+    <span id="ver">viewer 2026-12-21</span>
   </div>
 </div>
 
@@ -254,7 +254,14 @@
     $("screen").removeAttribute("src");
   }
 
-  function overlay(text) { $("overlay").textContent = text || ""; $("overlay").style.display = text ? "flex" : "none"; }
+  function overlay(text) {
+    const o = $("overlay");
+    o.textContent = text || ""; o.style.display = text ? "flex" : "none";
+    // Only the "connection lost" message is clickable (retry now); otherwise
+    // clicks go through to the PC screen for remote control.
+    const lost = !!text && text.startsWith("Naputol");
+    o.style.pointerEvents = lost ? "auto" : "none"; o.style.cursor = lost ? "pointer" : "";
+  }
   function setDot(state) { $("dot").className = "dot " + (state || ""); }
 
   let reconnectTimer = 0;
@@ -265,15 +272,16 @@
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const sock = ws = new WebSocket(`${proto}//${location.host}/ws/view/${pcId}`);
     sock.binaryType = "arraybuffer";
-    sock.onmessage = onMessage;
+    lastRecv = Date.now();
+    sock.onmessage = (ev) => { if (sock !== ws) return; lastRecv = Date.now(); onMessage(ev); };
     sock.onclose = (e) => {
       if (sock !== ws) return;
       setDot("off");
       if (e.code === 4001) return stop("Mali ang password.");
       if (e.code === 4002) return stop("Masyadong maraming maling subok. Maghintay ng ilang minuto.");
       if (!wantOpen) return;
-      const wait = Math.min(10000, 1000 * 2 ** retry++);
-      overlay(`Naputol ang koneksyon. Susubok ulit sa ${Math.round(wait / 1000)}s…`);
+      const wait = Math.min(5000, 500 * 2 ** retry++);
+      overlay(`Naputol ang koneksyon. Susubok ulit sa ${Math.round(wait / 1000)}s… (i-click para ngayon na)`);
       reconnectTimer = setTimeout(() => wantOpen && open(), wait);
     };
   }
@@ -403,7 +411,29 @@
     if (document.visibilityState === "visible" && wantOpen && (!ws || ws.readyState > 1)) { retry = 0; open(); }
   });
 
-  setInterval(() => sendJ({ t: "ping" }), 25000);
+  // Dead-link watchdog. After Wi-Fi changes, sleep or a relay restart the socket
+  // can stay "open" while nothing arrives, so the page froze until reloaded.
+  // Ping every 5s (the relay answers even while idle); if nothing at all comes
+  // in for 15s, drop the socket and reconnect at once.
+  let lastRecv = Date.now();
+  function reconnectNow() {
+    if (!wantOpen) return;
+    const old = ws; ws = null;
+    if (old) { try { old.close(); } catch (_) {} }
+    retry = 0; open();
+  }
+  setInterval(() => {
+    if (!wantOpen || !ws) return;
+    if (ws.readyState === 1 && Date.now() - lastRecv > 15000) {
+      setDot("off"); overlay("Naputol ang koneksyon. Kumokonekta ulit…");
+      return reconnectNow();
+    }
+    sendJ({ t: "ping" });
+  }, 5000);
+  // Network came back (Wi-Fi reconnected): don't wait for the timer.
+  window.addEventListener("online", reconnectNow);
+  // Click the "lost connection" message to retry right away.
+  $("overlay").addEventListener("click", () => { if ($("overlay").textContent.startsWith("Naputol")) reconnectNow(); });
 })();
 </script>
 </body>

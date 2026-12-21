@@ -1,7 +1,10 @@
 package com.bench.tanaw.net
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -57,6 +60,12 @@ class RelayClient(
     var cursorY = -1; private set
     var note by mutableStateOf<String?>(null)
         private set
+    /** True after a live stream dropped, until it is streaming again (UI says "reconnecting"). */
+    var dropped by mutableStateOf(false)
+        private set
+    /** How many reconnect attempts since the stream dropped (shown on the chip). */
+    var attempts by mutableStateOf(0)
+        private set
     var fps by mutableStateOf(0f)
         private set
     var kbps by mutableStateOf(0)
@@ -109,15 +118,76 @@ class RelayClient(
 
     private var quality = Quality.Mid
     private var monitor = 0
-    private var ws: WebSocket? = null
+    @Volatile private var ws: WebSocket? = null
     @Volatile private var closed = false
     @Volatile private var authed = false
     private var retry = 0
+    // Dead-link watchdog: the socket can stay "open" after Wi-Fi/data changes or
+    // a relay restart while nothing arrives any more. We ping every BEAT_MS (the
+    // relay answers {"t":"pong"} even while hibernating) and, if nothing at all
+    // has come in for STALE_MS, drop the socket and reconnect right away.
+    @Volatile private var lastRecv = 0L
+    @Volatile private var opened = false
+    private var everStreamed = false
+    private val reconnectTask = Runnable { if (!closed) connect() }
+    private val beat = object : Runnable {
+        override fun run() {
+            if (closed) return
+            val sock = ws
+            if (sock != null && opened) {
+                if (SystemClock.elapsedRealtime() - lastRecv > STALE_MS) {
+                    forceReconnect()
+                } else {
+                    sock.send(PING)
+                }
+            }
+            main.postDelayed(this, BEAT_MS)
+        }
+    }
+    private var netCm: ConnectivityManager? = null
+    private var netCb: ConnectivityManager.NetworkCallback? = null
+    private var lastNet: Network? = null
     private var frames = 0
     private var bytes = 0L
     private var statWindow = SystemClock.elapsedRealtime()
 
-    fun start() { connect() }
+    fun start(context: Context? = null) {
+        connect()
+        main.postDelayed(beat, BEAT_MS)
+        if (context != null) watchNetwork(context.applicationContext)
+    }
+
+    /** Wi-Fi <-> mobile data switch: the old socket is dead, reconnect at once. */
+    private fun watchNetwork(ctx: Context) {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                main.post {
+                    val prev = lastNet
+                    lastNet = network
+                    // The first callback just reports the current network.
+                    if (prev != null && prev != network && !closed) forceReconnect()
+                }
+            }
+        }
+        runCatching { cm.registerDefaultNetworkCallback(cb) }.onSuccess { netCm = cm; netCb = cb }
+    }
+
+    /** Drop the current socket (even if it looks open) and connect again now. */
+    fun reconnectNow() = forceReconnect()
+
+    private fun forceReconnect() {
+        if (closed) return
+        val old = ws
+        ws = null
+        opened = false
+        authed = false
+        runCatching { old?.cancel() }
+        retry = 0
+        main.removeCallbacks(reconnectTask)
+        if (everStreamed) { dropped = true; attempts++ }
+        connect()
+    }
 
     fun setQuality(q: Quality) { quality = q; sendSettings() }
     fun setMonitor(m: Int) { monitor = m; sendSettings() }
@@ -220,7 +290,11 @@ class RelayClient(
 
     private fun connect() {
         if (closed) return
+        main.removeCallbacks(reconnectTask)
+        // Never leave an old socket hanging around as a second "viewer".
+        ws?.let { old -> ws = null; runCatching { old.cancel() } }
         state = ConnState.Connecting
+        opened = false
         val base = BuildConfig.RELAY_URL.replace("https://", "wss://").replace("http://", "ws://").trimEnd('/')
         val req = Request.Builder().url("$base/ws/view/$pcId").build()
         ws = http.newWebSocket(req, Listener())
@@ -242,7 +316,15 @@ class RelayClient(
     }
 
     private inner class Listener : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (webSocket !== ws) return
+            lastRecv = SystemClock.elapsedRealtime()
+            opened = true
+        }
+
         override fun onMessage(webSocket: WebSocket, text: String) {
+            if (webSocket !== ws) return // a socket we already replaced
+            lastRecv = SystemClock.elapsedRealtime()
             val m = runCatching { JSONObject(text) }.getOrNull() ?: return
             when (m.optString("t")) {
                 "hello", "status" -> {
@@ -272,6 +354,7 @@ class RelayClient(
                         micFilterSupported = hasMicFilter
                         appsSupported = hasApps; powerSupported = hasPower
                         state = ConnState.Streaming; note = null
+                        everStreamed = true; dropped = false; attempts = 0
                         onConnected(name, mons, control)
                     }
                     sendSettings()
@@ -301,6 +384,8 @@ class RelayClient(
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            if (webSocket !== ws) return
+            lastRecv = SystemClock.elapsedRealtime()
             val buf = bytes.toByteArray()
             if (buf.isEmpty()) return
             when (buf[0].toInt()) {
@@ -311,8 +396,19 @@ class RelayClient(
             }
         }
 
-        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = handleDown(code)
-        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = handleDown(-1)
+        // The relay closed us (restart, replaced, wrong password…). OkHttp does not
+        // answer the close by itself, so onClosed would never come and the phone
+        // used to sit "connected" to nothing. Answer it and reconnect now.
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            runCatching { webSocket.close(1000, null) }
+            if (webSocket === ws) handleDown(code)
+        }
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            if (webSocket === ws) handleDown(code)
+        }
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            if (webSocket === ws) handleDown(-1)
+        }
     }
 
     private fun onVideo(buf: ByteArray) {
@@ -349,30 +445,46 @@ class RelayClient(
 
     private fun handleDown(code: Int) {
         authed = false
+        opened = false
+        ws = null // later events from this socket are ignored
         if (closed) return
         if (code == 4001) { main.post { state = ConnState.WrongPassword }; return }
         if (code == 4002) { main.post { state = ConnState.Locked }; return }
         val wait = minOf(5000L, 500L shl minOf(retry++, 4))
-        main.post { if (state == ConnState.Streaming) state = ConnState.Connecting }
-        main.postDelayed({ if (!closed) connect() }, wait)
+        main.post {
+            if (state == ConnState.Streaming) state = ConnState.Connecting
+            if (everStreamed) { dropped = true; attempts++ }
+        }
+        main.removeCallbacks(reconnectTask)
+        main.postDelayed(reconnectTask, wait)
     }
 
     /** Called when the app returns to the foreground: reconnect fast if needed. */
     fun resume() {
-        if (closed || authed) return
-        retry = 0
-        main.removeCallbacksAndMessages(null)
-        connect()
+        if (closed) return
+        // Back from the background: if nothing arrived for a while the socket is
+        // probably dead even though it looks open, so start fresh.
+        val stale = opened && SystemClock.elapsedRealtime() - lastRecv > STALE_MS
+        if (authed && !stale) return
+        if (stale || ws == null) forceReconnect()
     }
 
     fun close() {
         closed = true
         main.removeCallbacksAndMessages(null)
+        netCb?.let { cb -> runCatching { netCm?.unregisterNetworkCallback(cb) } }
+        netCb = null
         // Leaving while recording: finish the video in the background so it's kept.
         recorder?.let { r -> recorder = null; recording = false; Thread { r.stop() }.start() }
         runCatching { ws?.close(1000, "bye") }
         ws = null
         audio.release()
         micAudio.release()
+    }
+
+    private companion object {
+        const val BEAT_MS = 5_000L
+        const val STALE_MS = 15_000L
+        val PING = JSONObject().put("t", "ping").toString()
     }
 }

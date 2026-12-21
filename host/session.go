@@ -238,12 +238,14 @@ func (h *Host) keepalive(ctx context.Context, conn *websocket.Conn, lastRecv *at
 			return
 		}
 		lastTick = now
-		if time.Since(time.Unix(0, lastRecv.Load())) > 50*time.Second {
-			logf("relay: no answer for 50s, reconnecting")
+		// The relay answers every ping (even while idle), so 25s of silence
+		// means the link is dead: reconnect instead of looking "online".
+		if time.Since(time.Unix(0, lastRecv.Load())) > 25*time.Second {
+			logf("relay: no answer for 25s, reconnecting")
 			conn.CloseNow()
 			return
 		}
-		if time.Since(lastPing) >= 20*time.Second {
+		if time.Since(lastPing) >= 10*time.Second {
 			lastPing = time.Now()
 			_ = writeJSON(ctx, conn, map[string]any{"t": "ping"})
 		}

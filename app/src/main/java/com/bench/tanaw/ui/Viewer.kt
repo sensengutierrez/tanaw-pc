@@ -75,7 +75,7 @@ fun ViewerScreen(
         }
     }
     DisposableEffect(client) {
-        client.start()
+        client.start(context)
         // Keep the process (and so the connection) alive with an ongoing
         // notification while the viewer is open, even if the phone is minimized.
         com.bench.tanaw.net.ConnectionService.start(context, device.name)
@@ -353,7 +353,7 @@ fun ViewerScreen(
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
-            StatusOverlay(client.state, client.note, device, hasFrame = bmp != null)
+            StatusOverlay(client.state, client.note, device, hasFrame = bmp != null, dropped = client.dropped, attempts = client.attempts, onRetry = client::reconnectNow)
 
             // Speed readout, tucked at the bottom-left out of the way.
             if (client.state == ConnState.Streaming) {
@@ -620,11 +620,17 @@ private fun ChatDialog(onDismiss: () -> Unit, onSend: (String) -> Unit) {
 }
 
 @Composable
-private fun StatusOverlay(state: ConnState, note: String?, device: Device, hasFrame: Boolean) {
+private fun StatusOverlay(
+    state: ConnState, note: String?, device: Device, hasFrame: Boolean,
+    dropped: Boolean = false, attempts: Int = 0, onRetry: () -> Unit = {},
+) {
     // Connecting/reconnecting and streaming notes are shown as a small, unobtrusive
     // chip at the top — never a big block in the center of the screen.
     val chip = when (state) {
-        ConnState.Connecting -> tr("Kumokonekta…", "Connecting…")
+        ConnState.Connecting ->
+            if (dropped) tr("Naputol ang koneksyon. Kumokonekta ulit…", "Connection lost. Reconnecting…") +
+                (if (attempts > 1) " ($attempts)" else "") + tr("  · I-tap para subukan ngayon", "  · Tap to retry now")
+            else tr("Kumokonekta…", "Connecting…")
         ConnState.Authenticating -> tr("Sinusuri ang password…", "Checking password…")
         ConnState.Streaming -> note
         else -> null
@@ -642,6 +648,7 @@ private fun StatusOverlay(state: ConnState, note: String?, device: Device, hasFr
                 chip, color = Color(0xFFE6EDF7), style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.align(Alignment.TopCenter).padding(10.dp)
                     .background(Color(0xCC1B1F27), androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                    .clickable(enabled = state == ConnState.Connecting) { onRetry() }
                     .padding(horizontal = 12.dp, vertical = 6.dp),
             )
         }
