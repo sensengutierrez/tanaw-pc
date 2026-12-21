@@ -11,9 +11,12 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// A persistent on-screen badge shown the WHOLE time the webcam or microphone is
-// streaming, so anyone sitting at the PC can see it is active — alongside the
-// red tray state. This is a hard requirement: there is no hidden capture mode.
+// A persistent on-screen indicator shown the WHOLE time the webcam or
+// microphone is streaming, so anyone sitting at the PC can see it is active —
+// alongside the red tray/state. It is a slim red SIDEBAR strip pinned to the
+// right edge of the screen (vertical text, reading bottom-to-top). This is a
+// hard requirement: it is always on top, always visible, never hideable, and
+// there is no hidden capture mode.
 
 var (
 	u32 = windows.NewLazySystemDLL("user32.dll")
@@ -36,11 +39,13 @@ var (
 	pDrawText        = u32.NewProc("DrawTextW")
 	pLoadCursor      = u32.NewProc("LoadCursorW")
 
-	pCreateSolidBrush = g32.NewProc("CreateSolidBrush")
-	pSetBkMode        = g32.NewProc("SetBkMode")
-	pSetTextColor     = g32.NewProc("SetTextColor")
-	pSelectObject     = g32.NewProc("SelectObject")
-	pCreateFont       = g32.NewProc("CreateFontW")
+	pCreateSolidBrush  = g32.NewProc("CreateSolidBrush")
+	pSetBkMode         = g32.NewProc("SetBkMode")
+	pSetTextColor      = g32.NewProc("SetTextColor")
+	pSelectObject      = g32.NewProc("SelectObject")
+	pCreateFont        = g32.NewProc("CreateFontW")
+	pSetGraphicsMode   = g32.NewProc("SetGraphicsMode")
+	pSetWorldTransform = g32.NewProc("SetWorldTransform")
 )
 
 const (
@@ -61,9 +66,12 @@ const (
 	dtVCenter      = 0x4
 	dtSingleLine   = 0x20
 	transparent    = 1
+	gmAdvanced     = 2 // GM_ADVANCED, required for SetWorldTransform
+	gmCompatible   = 1
 
-	badgeW = 580
-	badgeH = 46
+	// Slim vertical strip pinned to the right screen edge. The height is sized
+	// to the screen at creation (stripH); stripW is the strip's thickness.
+	stripW = 46
 )
 
 var (
@@ -75,6 +83,7 @@ var (
 	badgeFont  uintptr
 	badgeText  []uint16
 	badgeShown bool
+	stripH     int32 // full strip height, set when the window is created
 )
 
 type wndClassEx struct {
@@ -93,6 +102,12 @@ type wndClassEx struct {
 }
 
 type rect struct{ left, top, right, bottom int32 }
+
+// xform mirrors the Win32 XFORM struct used by SetWorldTransform.
+type xform struct {
+	eM11, eM12, eM21, eM22 float32
+	eDx, eDy               float32
+}
 
 type paintStruct struct {
 	hdc         windows.Handle
@@ -113,7 +128,7 @@ type msgStruct struct {
 	lPrivate uint32
 }
 
-// setCaptureIndicator records the desired state; the badge thread (started on
+// setCaptureIndicator records the desired state; the strip thread (started on
 // first use) picks it up on its next tick.
 func setCaptureIndicator(cam, mic bool) {
 	badgeCam.Store(b2i(cam))
@@ -138,7 +153,7 @@ func badgeThread() {
 	cursor, _, _ := pLoadCursor.Call(0, 32512 /* IDC_ARROW */)
 	badgeBrush, _, _ = pCreateSolidBrush.Call(0x002626DC) // COLORREF 0x00BBGGRR = brandRed
 	badgeFont, _, _ = pCreateFont.Call(
-		^uintptr(21), 0, 0, 0, 700 /* bold */, 0, 0, 0, 1 /* DEFAULT_CHARSET */, 0, 0, 0, 0,
+		^uintptr(19) /* height -20 */, 0, 0, 0, 700 /* bold */, 0, 0, 0, 1 /* DEFAULT_CHARSET */, 0, 0, 0, 0,
 		uintptr(unsafe.Pointer(mustUTF16("Segoe UI"))),
 	)
 
@@ -155,13 +170,20 @@ func badgeThread() {
 	}
 
 	sx, _, _ := pGetSystemMetric.Call(smCXScreen)
-	x := (int32(sx) - badgeW) / 2
+	sy, _, _ := pGetSystemMetric.Call(smCYScreen)
+	margin := int32(24)
+	stripH = int32(sy) - 2*margin
+	if stripH < 200 {
+		stripH = int32(sy)
+		margin = 0
+	}
+	x := int32(sx) - stripW // flush to the right edge
 	hwnd, _, _ := pCreateWindowEx.Call(
 		wsExTopmost|wsExToolWindow|wsExNoActivate,
 		uintptr(unsafe.Pointer(className)),
 		uintptr(unsafe.Pointer(mustUTF16("TanawPC"))),
 		wsPopup,
-		uintptr(x), 8, badgeW, badgeH,
+		uintptr(x), uintptr(margin), stripW, uintptr(stripH),
 		0, 0, uintptr(instance), 0,
 	)
 	if hwnd == 0 {
@@ -232,7 +254,7 @@ func paintBadge(hwnd uintptr) {
 	if hdc == 0 {
 		return
 	}
-	full := rect{0, 0, badgeW, badgeH}
+	full := rect{0, 0, stripW, stripH}
 	pFillRect.Call(hdc, uintptr(unsafe.Pointer(&full)), badgeBrush)
 	pSetBkMode.Call(hdc, transparent)
 	pSetTextColor.Call(hdc, 0x00FFFFFF) // white
@@ -240,9 +262,19 @@ func paintBadge(hwnd uintptr) {
 		pSelectObject.Call(hdc, badgeFont)
 	}
 	if len(badgeText) > 0 {
-		r := rect{0, 0, badgeW, badgeH}
+		// Rotate the whole drawing 90° so horizontal text is laid out vertically
+		// along the strip, reading bottom-to-top. A "landscape" logical rect of
+		// (stripH × stripW) maps exactly onto the strip, so DT_CENTER|DT_VCENTER
+		// keeps the message centred regardless of its length.
+		pSetGraphicsMode.Call(hdc, gmAdvanced)
+		rot := xform{eM11: 0, eM12: -1, eM21: 1, eM22: 0, eDx: 0, eDy: float32(stripH)}
+		pSetWorldTransform.Call(hdc, uintptr(unsafe.Pointer(&rot)))
+		r := rect{0, 0, stripH, stripW}
 		pDrawText.Call(hdc, uintptr(unsafe.Pointer(&badgeText[0])), ^uintptr(0),
 			uintptr(unsafe.Pointer(&r)), dtCenter|dtVCenter|dtSingleLine)
+		ident := xform{eM11: 1, eM22: 1}
+		pSetWorldTransform.Call(hdc, uintptr(unsafe.Pointer(&ident)))
+		pSetGraphicsMode.Call(hdc, gmCompatible)
 	}
 	pEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 }
