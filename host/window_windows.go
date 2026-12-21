@@ -66,7 +66,7 @@ const (
 	imageIconType    = 1
 	lrLoadFromFile   = 0x10
 	wmSetIconMsg     = 0x0080
-	clientW, clientH = 440, 488
+	clientW, clientH = 440, 416
 )
 
 var (
@@ -111,12 +111,17 @@ const (
 	idLogs
 	idHide
 	idQuit
+	idQRHint
 )
 
 type mainWindow struct {
 	app  *App
 	hwnd uintptr
-	dpi  uintptr
+
+	qrHwnd uintptr // the QR window, 0 while closed
+	qrBits []byte  // QR pixels, top-down BGRA
+	qrSize int     // QR side in pixels
+	dpi    uintptr
 
 	font, bold uintptr
 	ctl        map[int]uintptr
@@ -262,25 +267,22 @@ func (w *mainWindow) create() bool {
 	st(idTitle, 16, 12, 408, 30)
 	st(idStatus, 16, 46, 408, 20)
 	st(idRec, 16, 68, 408, 20)
-	st(idID, 16, 100, 270, 22)
-	btn(idCopyID, 294, 96, 130)
-	st(idPw, 16, 134, 270, 22)
-	btn(idCopyPw, 294, 130, 130)
-	btn(idNewPw, 16, 168, 200)
-	btn(idQR, 224, 168, 200)
-	btn(idViewer, 16, 204, 200)
-	btn(idUpdate, 224, 204, 200)
-	chk(idControl, 248)
-	chk(idAutostart, 274)
-	chk(idWatchdog, 300)
-	btn(idAdmin, 16, 332, 408)
-	st(idLangLabel, 16, 374, 120, 22)
-	w.add("BUTTON", idTl, bsAutoRadio|wsTabStop|wsGroup, 140, 372, 110, 24)
-	w.add("BUTTON", idEn, bsAutoRadio, 256, 372, 110, 24)
-	st(idNote, 16, 404, 408, 38)
-	btn(idLogs, 16, 448, 130)
-	btn(idHide, 154, 448, 120)
-	btn(idQuit, 282, 448, 142)
+	// PC ID + password are not shown here: they appear under the QR code
+	// in the QR window (Bench's request).
+	btn(idQR, 16, 96, 408)
+	btn(idViewer, 16, 132, 200)
+	btn(idUpdate, 224, 132, 200)
+	chk(idControl, 176)
+	chk(idAutostart, 202)
+	chk(idWatchdog, 228)
+	btn(idAdmin, 16, 260, 408)
+	st(idLangLabel, 16, 302, 120, 22)
+	w.add("BUTTON", idTl, bsAutoRadio|wsTabStop|wsGroup, 140, 300, 110, 24)
+	w.add("BUTTON", idEn, bsAutoRadio, 256, 300, 110, 24)
+	st(idNote, 16, 332, 408, 38)
+	btn(idLogs, 16, 376, 130)
+	btn(idHide, 154, 376, 120)
+	btn(idQuit, 282, 376, 142)
 
 	pSendMessage.Call(w.ctl[idTitle], wmSetFont, w.bold, 1)
 	w.setCheck(idControl, w.app.host.controlEnabled())
@@ -293,11 +295,15 @@ func (w *mainWindow) create() bool {
 }
 
 func (w *mainWindow) add(class string, id int, style uintptr, x, y, cw, ch int) {
+	w.addTo(w.hwnd, class, id, style, x, y, cw, ch)
+}
+
+func (w *mainWindow) addTo(parent uintptr, class string, id int, style uintptr, x, y, cw, ch int) {
 	h, _, _ := pCreateWindowEx.Call(0,
 		uintptr(unsafe.Pointer(mustUTF16(class))), uintptr(unsafe.Pointer(mustUTF16(""))),
 		wsChild|wsVisible|style,
 		w.px(x), w.px(y), w.px(cw), w.px(ch),
-		w.hwnd, uintptr(id), 0, 0)
+		parent, uintptr(id), 0, 0)
 	if h != 0 {
 		pSendMessage.Call(h, wmSetFont, w.font, 1)
 	}
@@ -372,6 +378,7 @@ func (w *mainWindow) refresh() {
 	pSetWindowText.Call(w.hwnd, uintptr(unsafe.Pointer(mustUTF16(title))))
 
 	w.setText(idID, "PC ID:  "+w.app.cfg.PrettyID())
+	w.setText(idQRHint, T("I-scan sa TanawPC app sa phone", "Scan with the TanawPC phone app"))
 	w.setText(idCopyID, T("Kopyahin", "Copy"))
 	w.setText(idPw, "Password:  "+cfg.Password)
 	w.setText(idCopyPw, T("Kopyahin", "Copy"))
@@ -456,13 +463,10 @@ func (w *mainWindow) onClick(id int) {
 		}
 		_ = clipboard.WriteAll(pw)
 		w.refresh()
+		w.updateQR() // the QR carries the password, so redraw it
 		w.setText(idCopyPw, w.T("✓ Nakopya", "✓ Copied"))
 	case idQR:
-		if path, err := writeQRPNG(app.host.config()); err != nil {
-			logf("qr: %v", err)
-		} else {
-			_ = exec.Command("explorer", path).Start()
-		}
+		w.showQR()
 	case idViewer:
 		launchViewer()
 	case idUpdate:
