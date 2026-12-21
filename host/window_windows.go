@@ -66,7 +66,9 @@ const (
 	imageIconType    = 1
 	lrLoadFromFile   = 0x10
 	wmSetIconMsg     = 0x0080
-	clientW, clientH = 440, 416
+	wsBorder         = 0x00800000
+	esNumber         = 0x2000
+	clientW, clientH = 440, 460
 )
 
 var (
@@ -85,6 +87,7 @@ var (
 	pGetDpiForSystem   = u32.NewProc("GetDpiForSystem")
 	pGetSysColorBrush  = u32.NewProc("GetSysColorBrush")
 	pLoadImage         = u32.NewProc("LoadImageW")
+	pGetWindowText     = u32.NewProc("GetWindowTextW")
 )
 
 // Control IDs.
@@ -112,6 +115,9 @@ const (
 	idHide
 	idQuit
 	idQRHint
+	idHotkeyLabel
+	idHotkeyEdit
+	idHotkeySet
 )
 
 type mainWindow struct {
@@ -279,10 +285,13 @@ func (w *mainWindow) create() bool {
 	st(idLangLabel, 16, 302, 120, 22)
 	w.add("BUTTON", idTl, bsAutoRadio|wsTabStop|wsGroup, 140, 300, 110, 24)
 	w.add("BUTTON", idEn, bsAutoRadio, 256, 300, 110, 24)
-	st(idNote, 16, 332, 408, 38)
-	btn(idLogs, 16, 376, 130)
-	btn(idHide, 154, 376, 120)
-	btn(idQuit, 282, 376, 142)
+	st(idHotkeyLabel, 16, 336, 240, 22)
+	w.add("EDIT", idHotkeyEdit, wsTabStop|wsBorder|esNumber, 258, 332, 80, 24)
+	btn(idHotkeySet, 346, 332, 78)
+	st(idNote, 16, 376, 408, 38)
+	btn(idLogs, 16, 420, 130)
+	btn(idHide, 154, 420, 120)
+	btn(idQuit, 282, 420, 142)
 
 	pSendMessage.Call(w.ctl[idTitle], wmSetFont, w.bold, 1)
 	w.setCheck(idControl, w.app.host.controlEnabled())
@@ -290,6 +299,9 @@ func (w *mainWindow) create() bool {
 	w.setCheck(idWatchdog, watchdogEnabled())
 	w.setCheck(idTl, w.lang != "en")
 	w.setCheck(idEn, w.lang == "en")
+	w.setText(idHotkeyEdit, w.app.cfg.HotkeyOrDefault())
+	// Global "open the window" hotkey: Ctrl + the digit sequence.
+	setHotkeySeq(w.hwnd, w.app.cfg.HotkeyOrDefault())
 	w.refresh()
 	return true
 }
@@ -314,6 +326,16 @@ func (w *mainWindow) setText(id int, s string) {
 	if h := w.ctl[id]; h != 0 {
 		pSetWindowText.Call(h, uintptr(unsafe.Pointer(mustUTF16(s))))
 	}
+}
+
+func (w *mainWindow) getText(id int) string {
+	h := w.ctl[id]
+	if h == 0 {
+		return ""
+	}
+	buf := make([]uint16, 32)
+	n, _, _ := pGetWindowText.Call(h, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	return windows.UTF16ToString(buf[:n])
 }
 
 func (w *mainWindow) setCheck(id int, on bool) {
@@ -400,8 +422,10 @@ func (w *mainWindow) refresh() {
 	w.setText(idTl, "Tagalog")
 	w.setText(idEn, "English")
 	w.setText(idNote, T(
-		"Tumatakbo ang TanawPC sa background (walang tray icon). Makikita at mapapatay ito sa Task Manager bilang \"TanawPC\". Ang X ay nagtatago lang ng window na ito.",
-		"TanawPC runs in the background (no tray icon). See or end it in Task Manager as \"TanawPC\". The X only hides this window."))
+		"Walang tray icon. Buksan ang window kahit saan: pindutin ang Ctrl at i-type ang sequence sa itaas. Makikita/mapapatay sa Task Manager bilang \"TanawPC\". Ang X ay itinatago lang ito.",
+		"No tray icon. Open the window from anywhere: hold Ctrl and type the sequence above. See/end it in Task Manager as \"TanawPC\". The X only hides this window."))
+	w.setText(idHotkeyLabel, T("Pindutin ang Ctrl + i-type ang:", "Hold Ctrl and type:"))
+	w.setText(idHotkeySet, T("I-set", "Set"))
 	w.setText(idLogs, T("Folder ng log", "Log folder"))
 	w.setText(idHide, T("Itago", "Hide"))
 	if w.checked(idWatchdog) {
@@ -521,6 +545,15 @@ func (w *mainWindow) onClick(id int) {
 		w.lang = lang
 		_ = app.host.SetLang(lang)
 		w.refresh()
+	case idHotkeySet:
+		seq := sanitizeHotkey(w.getText(idHotkeyEdit))
+		if err := app.host.SetHotkey(seq); err != nil {
+			logf("hotkey: %v", err)
+		}
+		app.cfg.Hotkey = seq
+		setHotkeySeq(w.hwnd, seq)
+		w.setText(idHotkeyEdit, seq)
+		w.setText(idHotkeySet, w.T("✓ Nakatakda", "✓ Set"))
 	case idLogs:
 		_ = exec.Command("explorer", dataDir()).Start()
 	case idHide:

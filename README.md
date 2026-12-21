@@ -19,7 +19,7 @@ Tingnan (at pakinggan) ang screen ng Windows PC mo mula sa phone, kahit nasa iba
 
 1. I-download ang `TanawPC.exe` sa [Releases](../../releases/latest) at i-double-click sa PC. Kokopyahin nito ang sarili sa
    `%LOCALAPPDATA%\Programs\TanawPC` at bubukas ang window ng TanawPC.
-2. Sa window ng TanawPC (buksan ulit anumang oras gamit ang TanawPC shortcut sa Start/Desktop): i-click ang **Ipakita ang QR code**: nasa ilalim ng QR ang **PC ID** at **Password** (may Kopyahin button).
+2. Sa window ng TanawPC (buksan ulit anumang oras gamit ang TanawPC shortcut sa Start/Desktop): i-click ang **Ipakita ang QR code**: nasa ilalim ng QR ang **PC ID** at **Password** (may Kopyahin button). Para buksang muli ang window kahit nakatago, pindutin ang **Ctrl** at i-type ang **5253** (mababago ang sequence sa window).
 3. Sa phone, buksan ang relay URL (hal. `https://tanaw-relay.<pangalan-mo>.workers.dev`), ilagay ang ID at password, Kumonekta.
    Natatandaan ito ng phone, kaya sa susunod diretso na.
 
