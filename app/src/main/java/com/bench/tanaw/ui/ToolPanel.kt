@@ -34,6 +34,7 @@ fun ToolPanel(
     onTaskManager: () -> Unit,
     onPortrait: () -> Unit,
     onGestureGuide: () -> Unit,
+    onLogout: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var confirm by remember { mutableStateOf<String?>(null) } // "restart" | "shutdown" | null
@@ -50,6 +51,9 @@ fun ToolPanel(
             add(Tool(tr("I-lock ang PC", "Lock PC"), Icons.Default.Lock, Color(0xFF64748B)) { client.ctlPower("lock"); onDismiss() })
         }
         add(Tool(tr("Gabay sa galaw", "Gesture guide"), Icons.Default.TouchApp, Color(0xFF2563EB)) { onGestureGuide(); onDismiss() })
+        if (client.hasLogin) {
+            add(Tool(tr("Mag-log out", "Log out"), Icons.Default.Logout, Color(0xFF64748B)) { onDismiss(); onLogout() })
+        }
     }
 
     AlertDialog(

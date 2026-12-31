@@ -21,7 +21,11 @@ import okio.ByteString
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-enum class ConnState { Connecting, HostOffline, Authenticating, WrongPassword, Locked, Streaming, Error }
+enum class ConnState { Connecting, HostOffline, Authenticating, NeedLogin, WrongPassword, Locked, Streaming, Error }
+
+/** The PC wants the account login: [setup] = none exists yet, create it.
+ * A plain class on purpose: the same error twice in a row must still count as a new prompt. */
+class LoginPrompt(val setup: Boolean, val error: String)
 
 /** One app (visible window) running on the watched PC. */
 data class AppItem(val pid: Int, val title: String, val proc: String)
@@ -41,6 +45,8 @@ enum class Quality(val label: String, val w: Int, val q: Int, val fps: Int, val 
 class RelayClient(
     private val pcId: String,
     private val password: String,
+    @Volatile private var token: String?,
+    private val onToken: (String?) -> Unit,
     private val audio: AudioPlayer,
     private val onConnected: (name: String, monitors: Int, control: Boolean) -> Unit,
 ) {
@@ -52,6 +58,14 @@ class RelayClient(
 
     var state by mutableStateOf(ConnState.Connecting)
         private set
+    /** Non-null while the PC is asking for the login (create or sign in). */
+    var login by mutableStateOf<LoginPrompt?>(null)
+        private set
+    /** True when this PC has an account, so "log out" makes sense. */
+    var hasLogin by mutableStateOf(false)
+        private set
+    /** The PC dropped us because its login changed: reconnect and ask again. */
+    @Volatile private var relogin = false
     var frame by mutableStateOf<Bitmap?>(null)
         private set
     var frameW = 0; private set
@@ -304,6 +318,27 @@ class RelayClient(
         ws?.send(obj.toString())
     }
 
+    private fun sendAuth(extra: JSONObject.() -> Unit) =
+        send(JSONObject().put("t", "auth").put("login", 1).put("pw", password).apply(extra))
+
+    /** Answer the PC's [login] prompt. The password is sent, never stored. */
+    fun submitLogin(user: String, pass: String) {
+        val p = login ?: return
+        state = ConnState.Authenticating
+        sendAuth { put("user", user); put("pass", pass); put("new", p.setup) }
+    }
+
+    /** Sign this phone out: the PC forgets its token right away. */
+    fun logout() {
+        if (authed) send(JSONObject().put("t", "logout"))
+        setToken(null)
+    }
+
+    private fun setToken(t: String?) {
+        token = t
+        onToken(t)
+    }
+
     private fun sendSettings() {
         if (!authed) return
         send(
@@ -331,14 +366,26 @@ class RelayClient(
                     retry = 0
                     if (m.optString("host") == "online") {
                         main.post { state = ConnState.Authenticating; note = null }
-                        send(JSONObject().put("t", "auth").put("pw", password))
+                        sendAuth { token?.let { put("token", it) } }
                     } else {
                         authed = false
                         main.post { state = ConnState.HostOffline }
                     }
                 }
+                "login" -> {
+                    val setup = m.optString("mode") == "setup"
+                    val err = m.optString("error")
+                    if (err == "expired") setToken(null)
+                    main.post {
+                        frame = null; camFrame = null // no old picture behind the login
+                        login = LoginPrompt(setup, err)
+                        state = ConnState.NeedLogin; note = null
+                    }
+                }
                 "auth_ok" -> {
                     authed = true
+                    m.optString("token").takeIf { it.isNotEmpty() }?.let { setToken(it) }
+                    val account = m.optBoolean("login", false)
                     val info = m.optJSONObject("info")
                     val name = info?.optString("name") ?: pcId
                     val mons = info?.optInt("monitors", 1) ?: 1
@@ -349,6 +396,7 @@ class RelayClient(
                     val hasApps = info?.optBoolean("apps", false) ?: false
                     val hasPower = info?.optBoolean("power", false) ?: false
                     main.post {
+                        login = null; hasLogin = account
                         monitors = mons; controlSupported = control
                         camAvailable = hasCam; micAvailable = hasMic
                         micFilterSupported = hasMicFilter
@@ -361,6 +409,11 @@ class RelayClient(
                 }
                 "auth_fail" -> {
                     authed = false
+                    if (m.optString("reason") == "login") {
+                        relogin = true
+                        main.post { frame = null; camFrame = null }
+                        return
+                    }
                     val locked = m.optString("reason") == "locked"
                     main.post { state = if (locked) ConnState.Locked else ConnState.WrongPassword }
                 }
@@ -448,8 +501,9 @@ class RelayClient(
         opened = false
         ws = null // later events from this socket are ignored
         if (closed) return
-        if (code == 4001) { main.post { state = ConnState.WrongPassword }; return }
+        if (code == 4001 && !relogin) { main.post { state = ConnState.WrongPassword }; return }
         if (code == 4002) { main.post { state = ConnState.Locked }; return }
+        relogin = false
         val wait = minOf(5000L, 500L shl minOf(retry++, 4))
         main.post {
             if (state == ConnState.Streaming) state = ConnState.Connecting

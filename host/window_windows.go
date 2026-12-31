@@ -68,7 +68,7 @@ const (
 	wmSetIconMsg     = 0x0080
 	wsBorder         = 0x00800000
 	esNumber         = 0x2000
-	clientW, clientH = 440, 460
+	clientW, clientH = 440, 496
 )
 
 var (
@@ -118,6 +118,8 @@ const (
 	idHotkeyLabel
 	idHotkeyEdit
 	idHotkeySet
+	idLoginLabel
+	idLoginReset
 )
 
 type mainWindow struct {
@@ -135,6 +137,8 @@ type mainWindow struct {
 	mu     sync.Mutex
 	status Status
 	lang   string
+
+	resetArmed bool // "Reset login" was clicked once; the next click does it
 }
 
 var (
@@ -288,10 +292,12 @@ func (w *mainWindow) create() bool {
 	st(idHotkeyLabel, 16, 336, 240, 22)
 	w.add("EDIT", idHotkeyEdit, wsTabStop|wsBorder|esNumber, 258, 332, 80, 24)
 	btn(idHotkeySet, 346, 332, 78)
-	st(idNote, 16, 376, 408, 38)
-	btn(idLogs, 16, 420, 130)
-	btn(idHide, 154, 420, 120)
-	btn(idQuit, 282, 420, 142)
+	st(idLoginLabel, 16, 372, 236, 22)
+	btn(idLoginReset, 258, 368, 166)
+	st(idNote, 16, 412, 408, 38)
+	btn(idLogs, 16, 456, 130)
+	btn(idHide, 154, 456, 120)
+	btn(idQuit, 282, 456, 142)
 
 	pSendMessage.Call(w.ctl[idTitle], wmSetFont, w.bold, 1)
 	w.setCheck(idControl, w.app.host.controlEnabled())
@@ -426,6 +432,17 @@ func (w *mainWindow) refresh() {
 		"No tray icon. Open the window from anywhere: hold Ctrl and type the sequence above. See/end it in Task Manager as \"TanawPC\". The X only hides this window."))
 	w.setText(idHotkeyLabel, T("Pindutin ang Ctrl + i-type ang:", "Hold Ctrl and type:"))
 	w.setText(idHotkeySet, T("I-set", "Set"))
+	if cfg.Login != nil {
+		w.setText(idLoginLabel, "Login:  "+cfg.Login.User)
+	} else {
+		w.setText(idLoginLabel, T("Login: wala pa (gawin sa phone)", "Login: none yet (create on phone)"))
+	}
+	w.enable(idLoginReset, cfg.Login != nil)
+	if w.resetArmed {
+		w.setText(idLoginReset, T("Sigurado? I-click ulit", "Sure? Click again"))
+	} else {
+		w.setText(idLoginReset, T("I-reset ang login", "Reset login"))
+	}
 	w.setText(idLogs, T("Folder ng log", "Log folder"))
 	w.setText(idHide, T("Itago", "Hide"))
 	if w.checked(idWatchdog) {
@@ -472,7 +489,24 @@ func (w *mainWindow) proc(hwnd, message, wParam, lParam uintptr) uintptr {
 
 func (w *mainWindow) onClick(id int) {
 	app := w.app
+	if w.resetArmed && id != idLoginReset {
+		w.resetArmed = false
+		w.refresh()
+	}
 	switch id {
+	case idLoginReset:
+		// For a forgotten login: signs out every device; the next paired one
+		// creates a new account. Two clicks, so it can't happen by accident.
+		if !w.resetArmed {
+			w.resetArmed = true
+			w.refresh()
+			return
+		}
+		w.resetArmed = false
+		if err := app.host.ResetLogin(); err != nil {
+			logf("reset login: %v", err)
+		}
+		w.refresh()
 	case idCopyID:
 		_ = clipboard.WriteAll(app.cfg.ID)
 		w.setText(idCopyID, w.T("✓ Nakopya", "✓ Copied"))

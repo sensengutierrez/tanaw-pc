@@ -15,9 +15,24 @@ data class Device(
         if (id.length == 9) "${id.substring(0, 3)} ${id.substring(3, 6)} ${id.substring(6, 9)}" else id
 }
 
+/**
+ * The sign-in token each PC gave this phone. The login password itself is never
+ * stored. Kept in its own file so it can be left out of cloud backups.
+ */
+class LoginStore(context: Context) {
+    private val prefs = context.getSharedPreferences("tanaw_login", Context.MODE_PRIVATE)
+
+    fun token(pcId: String): String? = prefs.getString(pcId, null)
+
+    fun save(pcId: String, token: String?) {
+        prefs.edit().apply { if (token.isNullOrEmpty()) remove(pcId) else putString(pcId, token) }.apply()
+    }
+}
+
 /** Persists the list of PCs in SharedPreferences as JSON. */
 class DeviceStore(context: Context) {
     private val prefs = context.getSharedPreferences("tanaw_devices", Context.MODE_PRIVATE)
+    private val logins = LoginStore(context)
 
     fun all(): List<Device> {
         val raw = prefs.getString("list", null) ?: return emptyList()
@@ -46,6 +61,7 @@ class DeviceStore(context: Context) {
 
     fun remove(id: String): List<Device> {
         save(all().filter { it.id != id })
+        logins.save(id, null)
         return all()
     }
 

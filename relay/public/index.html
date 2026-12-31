@@ -34,6 +34,14 @@
   #ver { color:var(--muted); font-size:11px; margin-left:8px; }
   button.active { background:var(--accent); color:#fff; }
   #overlay { white-space:pre-line; position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:24px; color:var(--muted); pointer-events:none; }
+  /* Account login, asked after the PC ID + password are accepted. */
+  #acct { display:none; position:absolute; inset:0; z-index:3; background:var(--bg); overflow:auto; }
+  #acct form { max-width:380px; margin:0 auto; padding:48px 20px; }
+  #acct h2 { font-size:22px; margin:0 0 4px; }
+  #acct button { width:100%; margin-top:12px; }
+  #acct button[type=submit] { margin-top:24px; font-size:17px; }
+  #acct button:disabled { opacity:.6; }
+  #acctErr { color:var(--bad); margin-top:14px; min-height:1.4em; }
   #bar { display:flex; gap:8px; align-items:center; padding:8px; padding-bottom:max(8px, env(safe-area-inset-bottom)); background:var(--panel); border-top:1px solid var(--line); overflow-x:auto; }
   #bar select, #bar button { padding:8px 10px; font-size:14px; border-radius:8px; }
   #bar select { background:var(--bg); color:var(--text); border:1px solid var(--line); }
@@ -62,6 +70,23 @@
     <div id="overlay">Kumokonekta…</div>
     <img id="campip" alt="PC camera" title="Camera ng PC (i-click para lumaki/lumiit)" draggable="false">
   </div>
+  <div id="acct">
+    <form id="acctForm">
+      <h2 id="acctTitle">Mag-login</h2>
+      <p class="sub" id="acctSub"></p>
+      <label for="user">Username</label>
+      <input id="user" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32">
+      <label for="pass">Password ng account</label>
+      <input id="pass" type="password" autocomplete="current-password" maxlength="128">
+      <div id="pass2Row">
+        <label for="pass2">Ulitin ang password</label>
+        <input id="pass2" type="password" autocomplete="new-password" maxlength="128">
+      </div>
+      <button type="submit" id="acctGo">Mag-login</button>
+      <button type="button" class="ghost" id="acctCancel">Bumalik</button>
+      <div id="acctErr" role="alert"></div>
+    </form>
+  </div>
   <div id="bar">
     <button class="ghost" id="back" title="Disconnect">✕</button>
     <select id="quality" aria-label="Quality">
@@ -76,8 +101,9 @@
     <button class="ghost" id="mic" title="Mic ng PC (may pulang badge sa PC habang naka-on)">🎤 Mic</button>
     <button class="ghost" id="fit">Fit</button>
     <button class="ghost" id="full">⛶</button>
+    <button class="ghost" id="logout" title="Mag-log out sa device na ito" style="display:none">Log out</button>
     <span id="stat"><span class="dot" id="dot"></span><span id="stattext">—</span></span>
-    <span id="ver">viewer 2026-12-21</span>
+    <span id="ver">viewer 2026-12-31</span>
   </div>
 </div>
 
@@ -221,6 +247,62 @@
     }
   });
 
+  // ---- Account login (after the PC ID + password). The PC checks it; this
+  // browser keeps only the random token the PC gives back, never the password. ----
+  let token = "", acctMode = "", relogin = false;
+  const LOGIN_ERR = {
+    bad: "Mali ang username o password.",
+    locked: "Masyadong maraming maling subok. Maghintay ng 5 minuto.",
+    expired: "Kailangan mong mag-login ulit.",
+    exists: "May login na ang PC na ito. Mag-login na lang.",
+    invalid: "Username: 3–32 na letra. Password: 8 pataas.",
+    save: "Hindi na-save sa PC ang login. Subukan ulit.",
+  };
+  function tokens() { try { return JSON.parse(localStorage.getItem("tanaw_login") || "{}") || {}; } catch (_) { return {}; } }
+  function setToken(t) {
+    token = t || "";
+    const all = tokens();
+    if (token && $("remember").checked) all[pcId] = token; else delete all[pcId];
+    localStorage.setItem("tanaw_login", JSON.stringify(all));
+  }
+  function sendAuth(extra) { sendJ(Object.assign({ t: "auth", login: 1, pw }, extra || (token ? { token } : {}))); }
+  function showAcct(mode, error) {
+    // Keys must go to this form, not to the PC, and no old picture stays behind it.
+    setControl(false);
+    $("screen").removeAttribute("src"); $("campip").style.display = "none";
+    const setup = mode === "setup";
+    if (acctMode !== mode) { $("pass").value = $("pass2").value = ""; }
+    acctMode = mode;
+    $("acctTitle").textContent = setup ? "Gumawa ng login" : "Mag-login";
+    $("acctSub").textContent = setup
+      ? "Wala pang login ang PC na ito. Ito ang hihingin sa bawat bagong phone o browser."
+      : "Ilagay ang login ng PC na ito.";
+    $("pass2Row").style.display = setup ? "" : "none";
+    $("pass").autocomplete = setup ? "new-password" : "current-password";
+    $("acctGo").textContent = setup ? "Gawin ang login" : "Mag-login";
+    $("acctGo").disabled = false;
+    $("acctErr").textContent = LOGIN_ERR[error] || "";
+    if (error) $("pass").value = $("pass2").value = "";
+    if ($("acct").style.display !== "block") { $("acct").style.display = "block"; $("user").focus(); }
+  }
+  function hideAcct() {
+    $("acct").style.display = "none"; acctMode = "";
+    $("pass").value = $("pass2").value = "";
+  }
+  $("acctForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const user = $("user").value.trim(), pass = $("pass").value, setup = acctMode === "setup";
+    const err = (s) => { $("acctErr").textContent = s; };
+    if (setup && ([...user].length < 3 || [...pass].length < 8)) return err(LOGIN_ERR.invalid);
+    if (!user || !pass) return err("Ilagay ang username at password.");
+    if (setup && pass !== $("pass2").value) return err("Hindi magkapareho ang password.");
+    if (!ws || ws.readyState !== 1) return err("Walang koneksyon. Sandali lang…");
+    err(""); $("acctGo").disabled = true;
+    sendAuth({ user, pass, new: setup });
+  });
+  $("acctCancel").onclick = () => stop();
+  $("logout").onclick = () => { sendJ({ t: "logout" }); setToken(""); stop("Naka-log out ka na sa device na ito."); };
+
   function savePrefs() {
     const keep = $("remember").checked;
     localStorage.setItem("tanaw", JSON.stringify({ id: pcId, pw: keep ? pw : "", quality: $("quality").value, sound: soundOn }));
@@ -233,6 +315,7 @@
     if (pcId.length !== 9) { $("err").textContent = "Ang PC ID ay 9 na numero."; return; }
     if (!pw) { $("err").textContent = "Ilagay ang password."; return; }
     savePrefs();
+    token = tokens()[pcId] || ""; relogin = false;
     audioUnlock();
     $("login").style.display = "none";
     $("viewer").style.display = "flex";
@@ -242,6 +325,7 @@
 
   function stop(msg) {
     wantOpen = false;
+    hideAcct(); $("logout").style.display = "none";
     ctlOk = false; setControl(false);
     $("ctl").style.display = "none";
     camOn = micOn = false; $("cam").classList.remove("active"); $("mic").classList.remove("active");
@@ -277,7 +361,8 @@
     sock.onclose = (e) => {
       if (sock !== ws) return;
       setDot("off");
-      if (e.code === 4001) return stop("Mali ang password.");
+      if (e.code === 4001 && !relogin) return stop("Mali ang password.");
+      relogin = false;
       if (e.code === 4002) return stop("Masyadong maraming maling subok. Maghintay ng ilang minuto.");
       if (!wantOpen) return;
       const wait = Math.min(5000, 500 * 2 ** retry++);
@@ -301,10 +386,18 @@
       case "hello":
       case "status":
         retry = 0;
-        if (m.host === "online") { overlay("Online ang PC. Sinusuri ang password…"); sendJ({ t: "auth", pw }); }
-        else { setDot("off"); overlay("Offline ang PC. Hihintayin itong mag-online…\n(Naka-on at naka-login ba ang PC?)"); }
+        if (m.host === "online") { overlay("Online ang PC. Sinusuri ang password…"); sendAuth(); }
+        else { hideAcct(); setDot("off"); overlay("Offline ang PC. Hihintayin itong mag-online…\n(Naka-on at naka-login ba ang PC?)"); }
+        break;
+      case "login":
+        if (m.error === "expired") setToken("");
+        overlay("");
+        showAcct(m.mode === "setup" ? "setup" : "signin", m.error);
         break;
       case "auth_ok": {
+        if (m.token) setToken(m.token);
+        hideAcct();
+        $("logout").style.display = m.login ? "" : "none";
         setDot("on");
         overlay("Hinihintay ang unang larawan…");
         const mons = (m.info && m.info.monitors) || 1;
@@ -323,6 +416,8 @@
         break;
       }
       case "auth_fail":
+        // The login was created or reset elsewhere: reconnect and ask for it.
+        if (m.reason === "login") { relogin = true; setControl(false); $("screen").removeAttribute("src"); break; }
         stop(m.reason === "locked" ? "Masyadong maraming maling subok. Maghintay ng ilang minuto." : "Mali ang password.");
         break;
       case "note":

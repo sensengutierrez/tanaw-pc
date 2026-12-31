@@ -23,6 +23,9 @@ Tingnan (at pakinggan) ang screen ng Windows PC mo mula sa phone, kahit nasa iba
 3. Sa phone, buksan ang relay URL (hal. `https://tanaw-relay.<pangalan-mo>.workers.dev`), ilagay ang ID at password, Kumonekta.
    Natatandaan ito ng phone, kaya sa susunod diretso na.
 
+4. **Login:** sa unang connect, gagawa ka ng username at password para sa PC. Bawat bagong phone o browser ay hihingan nito, kaya hindi sapat ang QR lang. Isang beses lang ito sa bawat device (hanggang 90 araw na hindi nagamit, o hanggang mag-**Log out**).
+   Nakalimutan? Sa window ng TanawPC sa PC: **I-reset ang login** (dalawang click), tapos gumawa ulit ng bago sa susunod na connect.
+
 Mga limitasyon ngayon: tinitingnan lang (walang mouse/keyboard control pa), at gumagana pagkatapos mag-login sa Windows
 (hindi sa lock/login screen). Hindi pa naka-code-sign ang `.exe`, kaya sa unang bukas baka lumabas ang SmartScreen:
 "More info" → "Run anyway".
