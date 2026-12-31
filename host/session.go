@@ -45,7 +45,11 @@ type Host struct {
 	cur      Status        // authoritative status, so partial updates don't drop fields
 	inflight int           // frames sent but not yet shown by a viewer
 	fails    []time.Time
-	wake     chan struct{}
+	conn     *websocket.Conn // current relay connection
+	// Sign-in state: wrong logins, and the token hash each viewer signed in with.
+	loginFails []time.Time
+	viewerTok  map[string]string
+	wake       chan struct{}
 	// lastFrameForce asks the stream loop to send a frame even if the screen did not change.
 	lastFrameForce bool
 }
@@ -189,6 +193,8 @@ func (h *Host) session(ctx context.Context) error {
 
 	h.mu.Lock()
 	h.viewers = map[string]bool{}
+	h.viewerTok = map[string]string{}
+	h.conn = conn
 	h.settings = defaultSettings()
 	h.audio = defaultAudio()
 	h.mic = defaultMic()
@@ -308,6 +314,7 @@ func (h *Host) handle(ctx context.Context, conn *websocket.Conn, m map[string]an
 	case "leave":
 		h.mu.Lock()
 		delete(h.viewers, v)
+		delete(h.viewerTok, v)
 		h.inflight = 0
 		n := h.authedLocked()
 		h.mu.Unlock()
@@ -315,8 +322,9 @@ func (h *Host) handle(ctx context.Context, conn *websocket.Conn, m map[string]an
 		releaseHeldKeys() // never leave a game key stuck down
 		h.emit(func(s *Status) { s.Connected = true; s.Viewers = n })
 	case "auth":
-		pw, _ := m["pw"].(string)
-		h.auth(ctx, conn, v, pw)
+		h.auth(ctx, conn, v, m)
+	case "logout":
+		h.logout(ctx, conn, v)
 	case "set":
 		h.mu.Lock()
 		if h.viewers[v] {
@@ -452,8 +460,10 @@ func (h *Host) authedLocked() int {
 	return n
 }
 
-// auth checks a viewer's password, with a lockout after 5 wrong tries in 5 minutes.
-func (h *Host) auth(ctx context.Context, conn *websocket.Conn, v, pw string) {
+// auth checks a viewer's pairing password, with a lockout after 5 wrong tries in
+// 5 minutes, then the owner's login (login.go).
+func (h *Host) auth(ctx context.Context, conn *websocket.Conn, v string, m map[string]any) {
+	pw, _ := m["pw"].(string)
 	cfg := h.config()
 	now := time.Now()
 	h.mu.Lock()
@@ -480,20 +490,28 @@ func (h *Host) auth(ctx context.Context, conn *websocket.Conn, v, pw string) {
 		_ = writeJSON(ctx, conn, map[string]any{"t": "auth_fail", "v": v})
 		return
 	}
+	token, ok := h.loginStep(ctx, conn, v, m)
+	if !ok {
+		return
+	}
 	h.mu.Lock()
 	h.viewers[v] = true
 	h.inflight = 0
 	n := h.authedLocked()
 	h.mu.Unlock()
 	logf("viewer %s: authenticated", v)
-	_ = writeJSON(ctx, conn, map[string]any{
-		"t": "auth_ok", "v": v,
+	reply := map[string]any{
+		"t": "auth_ok", "v": v, "login": h.hasLogin(),
 		"info": map[string]any{
 			"name": cfg.Name, "monitors": monitorCount(h.fake), "version": version, "control": h.controlEnabled(),
 			"cam": h.fake || cameraAvailable(), "mic": h.fake || micAvailable(),
 			"micfilter": true, "apps": true, "power": true,
 		},
-	})
+	}
+	if token != "" {
+		reply["token"] = token
+	}
+	_ = writeJSON(ctx, conn, reply)
 	h.emit(func(s *Status) { s.Connected = true; s.Viewers = n })
 	h.mu.Lock()
 	h.lastFrameForce = true

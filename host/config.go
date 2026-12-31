@@ -26,6 +26,10 @@ type Config struct {
 	// Hotkey is the digit sequence typed while Ctrl is held to open the window
 	// (there is no tray icon). Empty means the default, "5253".
 	Hotkey string `json:"hotkey,omitempty"`
+	// Login is the owner's account (nil until the first paired device creates
+	// it) and Sessions the devices signed in to it. See login.go.
+	Login    *Login         `json:"login,omitempty"`
+	Sessions []LoginSession `json:"sessions,omitempty"`
 }
 
 // ControlEnabled reports whether remote mouse/keyboard control is allowed.

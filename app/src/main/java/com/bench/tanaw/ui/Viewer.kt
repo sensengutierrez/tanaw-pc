@@ -33,6 +33,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.bench.tanaw.data.Device
+import com.bench.tanaw.data.LoginStore
 import com.bench.tanaw.net.AppItem
 import com.bench.tanaw.net.AudioPlayer
 import com.bench.tanaw.net.ConnState
@@ -70,7 +71,10 @@ fun ViewerScreen(
     val scope = rememberCoroutineScope()
 
     val client = remember(device.id) {
-        RelayClient(device.id, device.password, AudioPlayer()) { name, _, _ ->
+        val logins = LoginStore(context.applicationContext)
+        RelayClient(
+            device.id, device.password, logins.token(device.id), { logins.save(device.id, it) }, AudioPlayer(),
+        ) { name, _, _ ->
             if (device.name == "PC ${device.id}") onLearnName(name)
         }
     }
@@ -355,6 +359,15 @@ fun ViewerScreen(
             }
             StatusOverlay(client.state, client.note, device, hasFrame = bmp != null, dropped = client.dropped, attempts = client.attempts, onRetry = client::reconnectNow)
 
+            val prompt = client.login
+            if (prompt != null && (client.state == ConnState.NeedLogin || client.state == ConnState.Authenticating)) {
+                LoginPanel(
+                    prompt = prompt, pcName = device.name,
+                    busy = client.state == ConnState.Authenticating,
+                    onSubmit = client::submitLogin, onCancel = onExit,
+                )
+            }
+
             // Speed readout, tucked at the bottom-left out of the way.
             if (client.state == ConnState.Streaming) {
                 Text(
@@ -530,6 +543,7 @@ fun ViewerScreen(
             onTaskManager = { client.requestApps(); showApps = true },
             onPortrait = { orient = if (orient == 2) 0 else 2 },
             onGestureGuide = { showGuide = true },
+            onLogout = { client.logout(); onExit() },
             onDismiss = { showTool = false },
         )
     }
