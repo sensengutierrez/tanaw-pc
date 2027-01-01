@@ -138,7 +138,9 @@ type mainWindow struct {
 	status Status
 	lang   string
 
-	resetArmed bool // "Reset login" was clicked once; the next click does it
+	unlocked   bool   // the owner signed in since the window was opened
+	frontErr   string // problem shown on the login page
+	resetArmed bool   // "Reset login" was clicked once; the next click does it
 }
 
 var (
@@ -277,6 +279,7 @@ func (w *mainWindow) create() bool {
 	st(idTitle, 16, 12, 408, 30)
 	st(idStatus, 16, 46, 408, 20)
 	st(idRec, 16, 68, 408, 20)
+	w.createFront()
 	// PC ID + password are not shown here: they appear under the QR code
 	// in the QR window (Bench's request).
 	btn(idQR, 16, 96, 408)
@@ -294,7 +297,7 @@ func (w *mainWindow) create() bool {
 	btn(idHotkeySet, 346, 332, 78)
 	st(idLoginLabel, 16, 372, 236, 22)
 	btn(idLoginReset, 258, 368, 166)
-	st(idNote, 16, 412, 408, 38)
+	st(idNote, 16, 400, 408, 54)
 	btn(idLogs, 16, 456, 130)
 	btn(idHide, 154, 456, 120)
 	btn(idQuit, 282, 456, 142)
@@ -306,6 +309,7 @@ func (w *mainWindow) create() bool {
 	w.setCheck(idTl, w.lang != "en")
 	w.setCheck(idEn, w.lang == "en")
 	w.setText(idHotkeyEdit, w.app.cfg.HotkeyOrDefault())
+	w.applyPage()
 	// Global "open the window" hotkey: Ctrl + the digit sequence.
 	setHotkeySeq(w.hwnd, w.app.cfg.HotkeyOrDefault())
 	w.refresh()
@@ -339,7 +343,7 @@ func (w *mainWindow) getText(id int) string {
 	if h == 0 {
 		return ""
 	}
-	buf := make([]uint16, 32)
+	buf := make([]uint16, 300)
 	n, _, _ := pGetWindowText.Call(h, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
 	return windows.UTF16ToString(buf[:n])
 }
@@ -361,7 +365,11 @@ func (w *mainWindow) show() {
 	pShowWindow.Call(w.hwnd, swRestore)
 	pShowWindow.Call(w.hwnd, swShow)
 	pSetForeground.Call(w.hwnd)
+	w.applyPage() // a login may have been created or reset since
 	w.refresh()
+	if !w.unlocked {
+		pSetFocus.Call(w.ctl[idUser])
+	}
 }
 
 // refresh re-applies every label in the current language plus the live status.
@@ -438,8 +446,11 @@ func (w *mainWindow) refresh() {
 		w.setText(idLoginLabel, T("Login: wala pa (gawin sa phone)", "Login: none yet (create on phone)"))
 	}
 	w.enable(idLoginReset, cfg.Login != nil)
+	w.refreshFront()
 	if w.resetArmed {
 		w.setText(idLoginReset, T("Sigurado? I-click ulit", "Sure? Click again"))
+	} else if !w.unlocked {
+		w.setText(idLoginReset, T("Nakalimutan? I-reset ang login (ila-log out ang lahat)", "Forgot it? Reset the login (signs everyone out)"))
 	} else {
 		w.setText(idLoginReset, T("I-reset ang login", "Reset login"))
 	}
@@ -455,7 +466,7 @@ func (w *mainWindow) refresh() {
 func (w *mainWindow) proc(hwnd, message, wParam, lParam uintptr) uintptr {
 	switch message {
 	case wmClose:
-		pShowWindow.Call(hwnd, swHide) // X hides; the host keeps running
+		w.hide() // X hides; the host keeps running
 		return 0
 	case wmDestroy:
 		pPostQuitMessage.Call(0)
@@ -471,7 +482,7 @@ func (w *mainWindow) proc(hwnd, message, wParam, lParam uintptr) uintptr {
 		return 0
 	case wmCtlColorStatic:
 		// The camera/mic line is red, like the on-screen badge.
-		if lParam == w.ctl[idRec] {
+		if lParam == w.ctl[idRec] || lParam == w.ctl[idFrontErr] {
 			pSetTextColor.Call(wParam, 0x002626DC)
 			pSetBkMode.Call(wParam, transparent)
 			b, _, _ := pGetSysColorBrush.Call(colorBtnFace)
@@ -494,6 +505,8 @@ func (w *mainWindow) onClick(id int) {
 		w.refresh()
 	}
 	switch id {
+	case idFrontGo, idOK:
+		w.submitFront()
 	case idLoginReset:
 		// For a forgotten login: signs out every device; the next paired one
 		// creates a new account. Two clicks, so it can't happen by accident.
@@ -506,7 +519,7 @@ func (w *mainWindow) onClick(id int) {
 		if err := app.host.ResetLogin(); err != nil {
 			logf("reset login: %v", err)
 		}
-		w.refresh()
+		w.lock() // now asks for a new login
 	case idCopyID:
 		_ = clipboard.WriteAll(app.cfg.ID)
 		w.setText(idCopyID, w.T("✓ Nakopya", "✓ Copied"))
@@ -591,7 +604,7 @@ func (w *mainWindow) onClick(id int) {
 	case idLogs:
 		_ = exec.Command("explorer", dataDir()).Start()
 	case idHide:
-		pShowWindow.Call(w.hwnd, swHide)
+		w.hide()
 	case idQuit:
 		logf("closed from the TanawPC window")
 		app.cancel()

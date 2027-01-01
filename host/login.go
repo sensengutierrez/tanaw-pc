@@ -204,12 +204,9 @@ func (h *Host) ResetLogin() error {
 	h.cfgMu.Unlock()
 	h.mu.Lock()
 	h.loginFails = nil
-	conn := h.conn
 	h.mu.Unlock()
 	logf("login: reset at the PC")
-	if conn != nil {
-		go h.kickViewers(context.Background(), conn, "")
-	}
+	h.kickUnsigned()
 	return err
 }
 
@@ -234,6 +231,16 @@ func (h *Host) kickViewers(ctx context.Context, conn *websocket.Conn, except str
 	h.emit(func(s *Status) { s.Viewers = n })
 	for _, v := range out {
 		_ = writeJSON(ctx, conn, map[string]any{"t": "auth_fail", "v": v, "reason": "login"})
+	}
+}
+
+// kickUnsigned drops everyone watching, after a login was created at the PC.
+func (h *Host) kickUnsigned() {
+	h.mu.Lock()
+	conn := h.conn
+	h.mu.Unlock()
+	if conn != nil {
+		go h.kickViewers(context.Background(), conn, "")
 	}
 }
 
